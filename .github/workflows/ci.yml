@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # engines say ">=22"; 24 is included so a future runtime shift shows up here
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          # This package has one runtime dependency (the Mermaid build the Host
+          # serves), so unlike the dependency-free plugins this one needs a real
+          # install — and a lockfile to key the cache on.
+          cache: npm
+
+      - run: npm ci
+
+      # Classifier, loader contract, patch/manifest consistency.
+      - run: npm test
+
+      # The checks that need a browser: `:has()` hiding the source, real Mermaid
+      # output, the streaming sequence, and both clipboard flavours. Runners ship
+      # Chrome, and the harness drives it over CDP.
+      - name: The browser half works in a real browser
+        run: npm run test:dom
+
+      - name: The tarball ships only runtime files
+        # `files` is hand-maintained; this is the regression guard for it. Exact
+        # shipped paths, so a dropped dictionary or a missing runtime fails here.
+        run: |
+          npm pack --dry-run > "$RUNNER_TEMP/pack.txt" 2>&1
+          cat "$RUNNER_TEMP/pack.txt"
+          for expected in index.js client.js cordis.patch.yml assets/icon.svg \
+                          locale/en.json locale/zh.json README.md LICENSE; do
+            grep -qF "$expected" "$RUNNER_TEMP/pack.txt" || { echo "::error::missing from the tarball: $expected"; exit 1; }
+          done
+          for dev_only in 'docs/' 'tests/' 'node_modules/'; do
+            if grep -qF "$dev_only" "$RUNNER_TEMP/pack.txt"; then
+              echo "::error::dev-only file in the tarball: $dev_only"
+              exit 1
+            fi
+          done

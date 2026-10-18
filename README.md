@@ -1,7 +1,36 @@
+<p align="center">
+  <img src="assets/icon.svg" alt="dsh-plugin-mermaid" height="112"/>
+</p>
+
 # dsh-plugin-mermaid
 
-Draws ```` ```mermaid ```` code blocks in DSH replies as diagrams — including
-while the reply is still streaming.
+Draws ```` ```mermaid ```` code blocks in DSH replies as diagrams — **including while the reply is still streaming**.
+
+<p align="center">
+  <a href="https://github.com/kjx-talesofai/dsh-plugin-mermaid/releases"><img src="https://img.shields.io/github/v/release/kjx-talesofai/dsh-plugin-mermaid?label=release&style=flat-square&color=blue" alt="release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/kjx-talesofai/dsh-plugin-mermaid?label=license&style=flat-square&color=green" alt="license"></a>
+  <a href="https://github.com/kjx-talesofai/dsh-plugin-mermaid/actions/workflows/ci.yml"><img src="https://github.com/kjx-talesofai/dsh-plugin-mermaid/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI"></a>
+  <img src="https://img.shields.io/badge/DSH-%E2%89%A5%200.2.0--rc.1-blueviolet?style=flat-square" alt="DSH >= 0.2.0-rc.1">
+</p>
+
+> dsh-plugin-mermaid — 把回复里的 ```mermaid 代码块画成图表，边流式输出边画
+
+<details>
+<summary><b>中文说明（点开）</b> —— 不用等一轮回复结束才看到图</summary>
+
+**它是什么**：模型在回复里写 ```` ```mermaid ```` 围栏，你看到的是图，不是代码。图上方一条细栏写着 `Mermaid`，右边是 **复制** 和 **源码/图表** 开关。
+
+**为什么不是"等回复结束再画"**：DSH 渲染流式回复时，**已完成的块只解析一次、React 元素被缓存**，每个 token 只重建尾部那一块。所以规则只有一条：**源文本静止 220ms 才画**。token 在流 → 计时器一直被重置 → 什么都不画；围栏一闭、后面的正文开始到达 → 块冻结 → 图立刻出现。模型在围栏里停顿时不会画出半张图。
+
+**复制**：图模式复制一张 PNG（2–3 倍尺寸、铺了代码块自己的底色，粘到文档里就是一张图）；源码模式复制 Mermaid 文本。浏览器剪贴板不收 SVG，所以图是先栅格化再写的 —— 这也是 Mermaid 跑在 `htmlLabels: false` 的原因：`<foreignObject>` 里的 HTML 在"SVG 当图片"时会消失。
+
+**认不出来就不画**：Mermaid 解析失败的块原样保留，不插任何东西。
+
+**装法**：`dsh plugin add` 或 Plugin Manager 指向这个仓库；装完 **⌘R** 重载窗口。
+
+**它没有做什么**：不改 Markdown 渲染器、不占槽位、不加工具。只在代码块的 `data-code-block-content` 里加一个节点，用一条 `:has()` 规则把源码 `<pre>` 藏起来。
+
+</details>
 
 ## What it does
 
@@ -38,7 +67,7 @@ So the plugin decorates the primitive's own markup instead:
 
 ```
 div.md-code-block
-  div[data-code-block-banner]      ← language label + copy (left alone)
+  div[data-code-block-banner]      ← language label + copy (replaced by the panel's bar)
   div[data-code-block-content]
     pre                            ← the source (left in place, hidden by CSS)
     div.dsh-mermaid                ← the one node the plugin adds
@@ -86,18 +115,26 @@ load, and revalidated with an ETag.
 
 ## Install
 
-Install it with the Plugin Manager — point it at this directory, or run
-`plugin_manager` `install_bundle` with the absolute path.
+Use DSH's own **Add plugin** dialog. No npm account, no publishing.
 
-A new bundle activates through HMR, but the client module is a page script:
-**reload the window (`⌘R`)** after installing or upgrading, or the plugin stays
-inert until the next launch.
+| Field | Value |
+|---|---|
+| GitHub | `github:kjx-talesofai/dsh-plugin-mermaid#v0.2.0` |
+| Local directory | an absolute path, e.g. `/path/to/dsh-plugin-mermaid` |
+
+Restart the desktop app afterwards: the Host half owns the asset route and is
+only loaded at startup. The browser half reloads with the page (`⌘R`).
+
+This plugin is **not published to npm**, and `npm install` is not the install
+path. Its one runtime dependency (the Mermaid build the Host serves) is installed
+from the repository's `package.json`.
 
 ## Tests
 
 ```bash
-npm test        # classifier, loader contract, patch/manifest consistency
-npm run test:dom  # headless Chrome: `:has()` hiding, real Mermaid output, the streaming sequence
+npm ci
+npm test           # classifier, loader contract, patch/manifest consistency
+npm run test:dom   # headless Chrome over CDP: `:has()`, real Mermaid output, the streaming sequence, both clipboard flavours
 ```
 
 `test:dom` skips when no Chrome or Chromium is installed.

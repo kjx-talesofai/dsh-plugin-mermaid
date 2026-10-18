@@ -1,12 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Mermaid diagrams">
-  <rect width="64" height="64" rx="14" fill="#4D6BFE"/>
-  <g fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="8" y="10" width="21" height="12" rx="3.5"/>
-    <rect x="35" y="26" width="21" height="12" rx="3.5"/>
-    <rect x="8" y="42" width="21" height="12" rx="3.5"/>
-    <path d="M29 16h5.5a4.5 4.5 0 0 1 4.5 4.5v5.5"/>
-    <path d="M29 48h5.5A4.5 4.5 0 0 0 39 43.5V38"/>
-    <path d="M32.5 11.5v41" stroke-opacity="0.45" stroke-dasharray="2.5 3"/>
+  <rect x="0" y="0" width="64" height="64" rx="14" fill="#12151c"/>
+  <g fill="none" stroke="#f5f7fa" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 20v11M17 31h30M17 31v11M47 31v11"/>
+    <rect x="8" y="42" width="18" height="12" rx="4"/>
+    <rect x="38" y="42" width="18" height="12" rx="4"/>
   </g>
-  <circle cx="32.5" cy="32" r="3.4" fill="#ffffff"/>
+  <rect x="22" y="8" width="20" height="12" rx="4" fill="#247bbf"/>
 </svg>

@@ -1,2 +1,7 @@
+# A development log kept for the maintainer only. It names workspace paths and
+# session ids, so it never ships and never enters history.
+docs/log.md
+
 node_modules/
-*.log
+*.tgz
+.DS_Store
