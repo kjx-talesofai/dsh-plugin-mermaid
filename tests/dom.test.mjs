@@ -161,9 +161,22 @@ try {
   failure = String(error?.stack ?? error)
 } finally {
   session?.close()
-  child.kill('SIGKILL')
+  await stopBrowser()
   await server.close()
-  rmSync(profile, { recursive: true, force: true })
+  // Best effort: Chrome's helper processes can still be writing their profile a
+  // moment after the browser exits, and a leftover temp directory is not a test
+  // failure. Keep the checks' verdict independent of the cleanup.
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  } catch {}
+}
+
+/** Kill the browser and wait for it to actually be gone. */
+async function stopBrowser() {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const closed = new Promise((resolve) => child.once('close', resolve))
+  child.kill('SIGKILL')
+  await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 5000))])
 }
 
 if (failure !== null) {
