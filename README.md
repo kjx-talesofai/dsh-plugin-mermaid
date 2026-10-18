@@ -77,18 +77,12 @@ load, and revalidated with an ETag.
 
 ## Install
 
-```bash
-dsh plugin add dsh-plugin-mermaid        # from the registry, once published
-```
+Install it with the Plugin Manager — point it at this directory, or run
+`plugin_manager` `install_bundle` with the absolute path.
 
-or, from a checkout:
-
-```bash
-plugin_manager install_bundle /absolute/path/to/dsh-plugin-mermaid
-```
-
-A new bundle can activate through HMR, but the client module is a page script:
-reload the window (`⌘R`) after installing or upgrading.
+A new bundle activates through HMR, but the client module is a page script:
+**reload the window (`⌘R`)** after installing or upgrading, or the plugin stays
+inert until the next launch.
 
 ## Tests
 
