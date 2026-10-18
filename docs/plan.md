@@ -193,7 +193,7 @@ next-best thing.
   shape, manifest/files/exports, route-path agreement, runtime file present,
   nothing appended to `document.body`, install/dispose leaves no style, observer,
   or global behind.
-- `npm run test:dom` — 27 checks in headless Chrome against a stand-in for the
+- `npm run test:dom` — 30 checks in headless Chrome against a stand-in for the
   primitive's markup, with the palette installed on `body` the way DSH installs
   it: a flowchart and a sequence diagram draw, the node fill comes from the
   theme token (and is never `fill="#000000"`), plain code is untouched, the
@@ -212,7 +212,39 @@ next-best thing.
 - Live: the row mounts (`application: applied`). The client half is a page
   script, so the window needs `⌘R` before it runs.
 
-## 9. Open questions
+## 9. Adversarial review, round 1
+
+An independent review was run against the released v0.2.0. Defects it produced
+that were real, and what changed:
+
+| Defect | Failure it would have caused | Fix |
+|---|---|---|
+| `loadRuntime` had no timeout | a request that is neither answered nor refused left the single render chain waiting forever: no diagram would ever draw again, silently | `RUNTIME_TIMEOUT_MS` (15 s) rejects and releases the chain |
+| cache key was `d`/`l` + source | two *light* themes share the key: switching between them left diagrams in the previous palette | the key is the full resolved theme signature |
+| a cached diagram mounted twice reused its original DOM ids | `url(#…)` resolves to the first copy, so removing the first panel stripped the second one's arrowheads | `rewriteIds` re-prefixes a cache hit |
+| a panel removed by something else was never redrawn | the diagram vanished and stayed gone, because `readyText` still matched | the scan treats a missing or detached panel as "not drawn yet" |
+| a theme switch did not retry a failed block | a block that failed while the runtime was still loading stayed a code block for the session | the theme redraw clears `failedText` |
+| the rasterised canvas had no dimension cap | a very large diagram produced a canvas the browser refuses to encode | the scale yields to `CANVAS_LIMIT` before the encode fails |
+| classification split the whole block into lines on every scan | a 100 kB code block cost a full string split 60×/s | only the first 4 kB is classified |
+
+Test-suite changes from the same round: the browser harness polls for a deadline
+(`waitFor`) instead of sleeping a fixed 900 ms, so a slow machine no longer turns
+a passing suite into a failing one; and four checks were added — a removed panel
+returns, a cached second mount gets fresh ids, a palette change (same
+light/dark) redraws, and the copied PNG's signature.
+
+Kept as-is, with the reason:
+
+- **A near-miss on `:has()` without a fallback.** Every Chromium since 105 and
+  Safari since 15.4 supports it; the degraded behaviour (code and diagram both
+  visible) is a visible bug, not a silent one.
+- **Fixed 40 ms growth in the streaming check.** It encodes "the source is still
+  changing", which is the property under test; making it machine-speed
+  independent would mean asserting the timer instead of the behaviour.
+- **`state.timer` on a block that left the DOM.** The timer fires, sees
+  `!pre.isConnected`, and drops the state; a `WeakMap` key already releases it.
+
+## 10. Open questions
 
 - An `autoStart`-style preference is not needed; but a user who wants the
   diagrams *off* for a session must disable the bundle. A config flag would be

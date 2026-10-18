@@ -58,6 +58,12 @@ window.__ModuleLoader__.load({
     const STABLE_MS = 220
     /** Coalescing window for DOM scans. */
     const SCAN_MS = 16
+    /** A runtime fetch that never answers must not wedge the render chain. */
+    const RUNTIME_TIMEOUT_MS = 15000
+    /** Chrome refuses to encode a canvas larger than this on a side. */
+    const CANVAS_LIMIT = 8192
+    /** The diagram type is in the first meaningful line; do not split a 100 kB block. */
+    const CLASSIFY_LIMIT = 4096
     /** Rendered screenshots, keyed by source + theme. */
     const CACHE_LIMIT = 24
 
@@ -278,6 +284,21 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Re-prefix the ids inside a cached diagram so a second mount of the same
+     * source does not duplicate them.
+     *
+     * @param svg serialised diagram markup.
+     * @param from the id its first render used.
+     * @param to the id this mount uses.
+     * @returns markup whose internal references follow the new prefix.
+     */
+    function rewriteIds(svg, from, to) {
+      if (typeof from !== 'string' || from === '' || from === to) return svg
+      // `from` is `dsh-mermaid-<n>`, a token that cannot occur in a diagram's text.
+      return svg.split(from).join(to)
+    }
+
+    /**
      * Write plain text to the clipboard.
      *
      * @param text value to copy.
@@ -325,8 +346,10 @@ window.__ModuleLoader__.load({
       const width = Math.max(1, Math.round(viewBox?.width || box.width || 640))
       const height = Math.max(1, Math.round(viewBox?.height || box.height || 360))
       // 2x is the floor (a 1x PNG looks soft when pasted into a document); 3x is
-      // the ceiling, so a very large diagram cannot allocate an enormous canvas.
-      const scale = Math.min(3, Math.max(2, 1600 / Math.max(width, height)))
+      // the ceiling. The dimension cap is separate: a canvas beyond the browser's
+      // limit encodes to nothing, and falling back to text there would be a
+      // surprise, so the scale gives way instead.
+      const scale = Math.min(3, Math.max(2, 1600 / Math.max(width, height)), CANVAS_LIMIT / Math.max(width, height))
 
       const clone = svg.cloneNode(true)
       clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
@@ -549,6 +572,20 @@ window.__ModuleLoader__.load({
             if (runtimePromise !== null) return runtimePromise
             runtimePromise = new Promise((resolve, reject) => {
               const script = document.createElement('script')
+              let settled = false
+              const settle = (error) => {
+                if (settled) return
+                settled = true
+                clearTimeout(timeout)
+                if (error === undefined) return
+                reject(error)
+              }
+              // A request that is neither answered nor refused would leave the
+              // render chain waiting forever, and every later diagram with it.
+              const timeout = setTimeout(
+                () => settle(new Error(`timed out loading ${ASSET_URL}`)),
+                RUNTIME_TIMEOUT_MS,
+              )
               script.src = ASSET_URL
               script.async = true
               script.setAttribute('data-dsh-mermaid-runtime', '')
@@ -557,13 +594,14 @@ window.__ModuleLoader__.load({
               script.onload = () => {
                 const api = globalThis.mermaid
                 if (!api || typeof api.render !== 'function') {
-                  reject(new Error('mermaid runtime did not expose render()'))
+                  settle(new Error('mermaid runtime did not expose render()'))
                   return
                 }
                 runtime = api
+                settle()
                 resolve(api)
               }
-              script.onerror = () => reject(new Error(`cannot load ${ASSET_URL}`))
+              script.onerror = () => settle(new Error(`cannot load ${ASSET_URL}`))
               scriptEl = script
               document.head.appendChild(script)
             })
@@ -577,9 +615,12 @@ window.__ModuleLoader__.load({
 
           function configure(api, host) {
             const theme = readTheme(host)
-            const key = JSON.stringify(theme.variables)
-            if (key === configuredKey) return theme
-            configuredKey = key
+            // The variables, not just light/dark: two light themes have different
+            // palettes, and a key of `l` would serve the previous theme's diagram.
+            const signature = JSON.stringify(theme.variables)
+            theme.signature = signature
+            if (signature === configuredKey) return theme
+            configuredKey = signature
             api.initialize({
               startOnLoad: false,
               securityLevel: 'strict',
@@ -740,10 +781,14 @@ window.__ModuleLoader__.load({
             // token probes live in, and it is inside the palette's scope.
             const panel = ensurePanel(pre, state)
             const theme = configure(api, panel)
-            const key = `${theme.dark ? 'd' : 'l'}\u0000${text}`
+            const key = `${theme.signature}\u0000${text}`
             const cached = cache.get(key)
             if (cached !== undefined) {
-              mount(pre, state, cached)
+              // The cached markup carries the ids of the render that produced it.
+              // Mounting it a second time unchanged would duplicate those ids, and
+              // `url(#…)` resolves to whichever copy the browser sees first — so
+              // removing that first panel would strip the second one's markers.
+              mount(pre, state, rewriteIds(cached.svg, cached.id, `dsh-mermaid-${++renderSeq}`))
               state.readyText = text
               state.failedText = null
               return
@@ -764,7 +809,7 @@ window.__ModuleLoader__.load({
             }
             if (disposed || !pre.isConnected || sourceOf(pre) !== text) return
 
-            cache.set(key, svg)
+            cache.set(key, { svg, id })
             if (cache.size > CACHE_LIMIT) {
               const oldest = cache.keys().next()
               if (oldest.done !== true) cache.delete(oldest.value)
@@ -796,7 +841,7 @@ window.__ModuleLoader__.load({
             const found = document.querySelectorAll('[data-code-block-content] > pre')
             for (const pre of found) {
               const text = sourceOf(pre)
-              if (text === '' || !looksLikeMermaid(text)) continue
+              if (text === '' || !looksLikeMermaid(text.slice(0, CLASSIFY_LIMIT))) continue
               const state = stateOf(pre)
               tracked.add(pre)
 
@@ -808,7 +853,15 @@ window.__ModuleLoader__.load({
                 schedule(pre, STABLE_MS)
                 continue
               }
-              if (state.readyText === text || state.failedText === text) continue
+              if (state.readyText === text) {
+                // The panel is ours, not React's: something else can remove it
+                // (a subtree rebuild, another plugin). The source still says it
+                // should be there, so treat the loss as "not drawn yet".
+                const panel = state.panel
+                if (panel !== null && panel.isConnected && panel.parentElement === pre.parentElement) continue
+                state.readyText = null
+              }
+              if (state.failedText === text) continue
               if (state.timer !== 0) continue
               schedule(pre, STABLE_MS)
             }
@@ -833,6 +886,10 @@ window.__ModuleLoader__.load({
                 continue
               }
               if (state.text === undefined) continue
+              // A failure can have been transient (the runtime was still loading,
+              // the palette was mid-switch); a theme change is a cheap moment to
+              // try once more.
+              state.failedText = null
               if (state.readyText === state.text) {
                 state.readyText = null
                 schedule(pre, 0)

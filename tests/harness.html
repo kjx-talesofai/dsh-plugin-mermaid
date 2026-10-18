@@ -82,6 +82,24 @@
         const results = []
         const check = (name, pass, extra) => results.push({ name, pass: Boolean(pass), extra: extra ?? '' })
         const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+        /**
+         * Poll until the condition holds. A fixed `wait(900)` encodes this
+         * machine's speed into the suite; a deadline does not.
+         */
+        const waitFor = async (predicate, timeout = 8000) => {
+          const deadline = Date.now() + timeout
+          for (;;) {
+            let value = false
+            try {
+              value = predicate()
+            } catch {
+              value = false
+            }
+            if (value) return true
+            if (Date.now() > deadline) return false
+            await wait(50)
+          }
+        }
         const thread = document.getElementById('thread')
 
         function makeBlock(source) {
@@ -164,7 +182,7 @@
         module.apply(ctx)
 
         // 1 — completed blocks draw; an ordinary code block does not.
-        await wait(900)
+        await waitFor(() => ready(A) && ready(B))
         check('flowchart renders', ready(A))
         check('sequence renders', ready(B))
         check('plain code untouched', panelOf(C) === null)
@@ -187,7 +205,7 @@
 
         // The clipboard holds the picture while the diagram is shown...
         panelOf(A).querySelector('.dsh-mermaid-copy').click()
-        await wait(600)
+        await waitFor(() => clipboard.items !== null)
         const copied = clipboard.items?.[0]
         check('copy in diagram mode writes an image', copied !== undefined && copied.types.includes('image/png'))
         if (copied !== undefined) {
@@ -203,7 +221,7 @@
         panelOf(A).querySelector('.dsh-mermaid-toggle').click()
         await wait(80)
         panelOf(A).querySelector('.dsh-mermaid-copy').click()
-        await wait(200)
+        await waitFor(() => clipboard.text !== null)
         check('copy in source mode writes text', clipboard.items === null && typeof clipboard.text === 'string')
         check('the copied text is the diagram source', (clipboard.text ?? '').includes('flowchart LR'))
         panelOf(A).querySelector('.dsh-mermaid-toggle').click()
@@ -221,8 +239,7 @@
         }
         check('no panel while the source is still growing', flashed === false)
         setSource(D, full)
-        await wait(700)
-        check('panel appears once the source settles', ready(D))
+        check('panel appears once the source settles', await waitFor(() => ready(D)))
         check('settled panel actually drew the nodes', panelOf(D)?.innerHTML.includes('校验'))
 
         // 3 — the toggle swaps between diagram and source without touching React's node.
@@ -247,15 +264,40 @@
         await wait(80)
         const A2 = makeBlock('flowchart LR\n  A["开始"] --> B["结束"]')
         thread.append(A2)
-        await wait(700)
-        check('re-mounted block draws again', ready(A2))
+        check('re-mounted block draws again', await waitFor(() => ready(A2)))
 
-        // 6 — the palette moves to body[data-ds-dark-theme]; diagrams follow.
+        // 5b — if the panel is taken away while the source stays put, it returns.
+        panelOf(A2).remove()
+        check('a removed panel comes back on its own', await waitFor(() => ready(A2)))
+
+        // 6 — the same source mounted twice must not duplicate DOM ids: `url(#…)`
+        //     resolves to the first copy, so removing it would strip the other's
+        //     arrowheads.
+        const A3 = makeBlock('flowchart LR\n  A["开始"] --> B["结束"]')
+        thread.append(A3)
+        await waitFor(() => panelOf(A3) !== null)
+        // Mermaid emits `id=""` on a few wrapper elements; only real ids matter.
+        const ids = [...document.querySelectorAll('.dsh-mermaid svg, .dsh-mermaid svg [id]')]
+          .map((node) => node.id)
+          .filter((value) => value !== '')
+        check('the second copy of a cached diagram gets its own ids', ids.length > 0 && new Set(ids).size === ids.length, ids.join(' '))
+
+        // 7 — two light themes differ only in their palette; the cache key has to
+        //     see that, or a diagram keeps the previous theme's colours.
+        document.body.style.setProperty('--dsw-alias-bg-layer-1', '#00ff00')
+        check(
+          'a palette change redraws with the new colours',
+          await waitFor(() => /#00ff00|rgb\(0,\s*255,\s*0\)/i.test(panelOf(A2)?.innerHTML ?? '')),
+          (panelOf(A2)?.innerHTML ?? '').slice(0, 120),
+        )
+        document.body.style.removeProperty('--dsw-alias-bg-layer-1')
+        await wait(400)
+
+        // 8 — the palette moves to body[data-ds-dark-theme]; diagrams follow.
         document.body.setAttribute('data-ds-dark-theme', '')
-        await wait(800)
         check(
           'dark theme redraws from the dark palette',
-          /#abcdef|rgb\(171,\s*205,\s*239\)/i.test(panelOf(A2)?.innerHTML ?? ''),
+          await waitFor(() => /#abcdef|rgb\(171,\s*205,\s*239\)/i.test(panelOf(A2)?.innerHTML ?? '')),
           (panelOf(A2)?.innerHTML ?? '').slice(0, 120),
         )
 
