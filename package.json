@@ -69,5 +69,10 @@
   "scripts": {
     "test": "node --test tests/unit.test.mjs tests/patch.test.mjs",
     "test:dom": "node tests/dom.test.mjs"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh": {
+      "optional": true
+    }
   }
 }
