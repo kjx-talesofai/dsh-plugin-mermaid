@@ -289,7 +289,7 @@ window.__ModuleLoader__.load({
   justify-content: space-between;
   gap: 12px;
   padding: 8px 14px;
-  background: var(--dsl-code-block-banner-background-color, transparent);
+  background: var(--dsl-code-block-banner-background-color, var(--dsw-alias-markdown-code-block-banner, transparent));
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
   line-height: 16px;

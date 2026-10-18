@@ -174,12 +174,16 @@ with no obvious way back to the text.
   shape, manifest/files/exports, route-path agreement, runtime file present,
   nothing appended to `document.body`, install/dispose leaves no style, observer,
   or global behind.
-- `npm run test:dom` — 14 checks in headless Chrome against a stand-in for the
-  primitive's markup: a flowchart and a sequence diagram draw, plain code is
-  untouched, the `:has()` rule hides the source, the copy source is still
-  readable, a growing source never gets a panel, a settled one draws, the toggle
-  works both ways, a rejected source stays code, and a re-mounted block draws
-  again.
+- `npm run test:dom` — 21 checks in headless Chrome against a stand-in for the
+  primitive's markup, with the palette installed on `body` the way DSH installs
+  it: a flowchart and a sequence diagram draw, the node fill comes from the
+  theme token (and is never `fill="#000000"`), plain code is untouched, the
+  `:has()` rule hides the source, the copy source is still readable, the
+  primitive banner is replaced rather than duplicated, the bar names the
+  renderer and carries copy and an always-visible toggle, a growing source never
+  gets a panel, a settled one draws, the toggle works both ways, a rejected
+  source stays code, a re-mounted block draws again, and
+  `body[data-ds-dark-theme]` redraws with the dark palette.
 - Live: the row mounts (`application: applied`). The client half is a page
   script, so the window needs `⌘R` before it runs.
 
