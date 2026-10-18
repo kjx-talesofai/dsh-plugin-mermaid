@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Mermaid Diagrams",
-    "description": "Draws ```mermaid code blocks in replies as diagrams while the reply is still streaming; anything Mermaid rejects stays a code block."
+    "description": "Draws ```mermaid code blocks in replies as diagrams, even while the reply is still streaming."
   }
 }
