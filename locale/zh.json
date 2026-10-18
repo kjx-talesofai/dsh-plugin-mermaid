@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Mermaid 图表",
+    "description": "把回复里的 ```mermaid 代码块画成图表，边流式输出边画；Mermaid 认不出的内容仍然保留为代码块。"
+  }
+}

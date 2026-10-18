@@ -1,0 +1,73 @@
+{
+  "name": "dsh-plugin-mermaid",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Draw ```mermaid code blocks in Chat as diagrams, including while the reply is still streaming.",
+  "license": "MIT",
+  "author": "Jiaxin Kou <https://hypersampling.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kjx-talesofai/dsh-plugin-mermaid.git"
+  },
+  "homepage": "https://github.com/kjx-talesofai/dsh-plugin-mermaid",
+  "bugs": "https://github.com/kjx-talesofai/dsh-plugin-mermaid/issues",
+  "icon": "./assets/icon.svg",
+  "main": "index.js",
+  "exports": {
+    ".": {
+      "default": "./index.js"
+    },
+    "./client": {
+      "default": "./client.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "assets/icon.svg",
+    "locale/*.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.0-rc.1 <0.3.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.3.0-0"
+  },
+  "dependencies": {
+    "mermaid": "^11.17.2"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "mermaid",
+    "diagram",
+    "markdown",
+    "streaming"
+  ],
+  "scripts": {
+    "test": "node --test tests/unit.test.mjs tests/patch.test.mjs",
+    "test:dom": "node tests/dom.test.mjs"
+  }
+}

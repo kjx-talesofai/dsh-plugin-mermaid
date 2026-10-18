@@ -1,0 +1,177 @@
+# dsh-plugin-mermaid — design record
+
+## 1. The ask
+
+A reply contains
+
+````text
+```mermaid
+flowchart LR
+  A --> B
+```
+````
+
+and DSH shows the code. It should show the diagram — and it should do so while
+the reply is still streaming, not after the turn ends.
+
+The example that started this: session `session-f52721af-e16e-4f59-ad8c-0fc836551874`
+("科普 Git 的命令和工作流") wrote **14** Mermaid fences. All 14 rendered as text.
+
+## 2. What the shipped renderer actually is
+
+Read from `@deepseek-ai/dsh-web-frontend/dist/assets/index-*.js` (bundled
+`@deepseek-ai/dsh-client-ui-primitives`):
+
+- `MarkdownText({ text, streaming, labels, … })` renders a hand-written
+  mdast → React walker. There is no `components` prop, no plugin registry, no
+  "custom fence" hook.
+- A `code` node goes through `QF` → the `CodeBlock` primitive (`rw`), which emits
+
+  ```html
+  <div class="… md-code-block">
+    <div data-code-block-banner>… language label, copy …</div>
+    <div data-code-block-content>
+      <pre class="shiki …"><code>…</code></pre>
+    </div>
+  </div>
+  ```
+
+- That markup is the only stable thing to attach to. The class `md-code-block`,
+  and the two `data-code-block-*` attributes, are written by the primitive
+  itself, not by the plugin.
+
+### The streaming renderer, and why it decides the design
+
+`MarkdownText` has two paths. When `streaming` is true it uses an incremental
+renderer (`fU` in the bundle) that:
+
+1. parses the text incrementally and splits it into **frozen blocks** (complete,
+   parsed once) and a **tail** (the last, still-growing block);
+2. converts frozen blocks to React elements **once**, and keeps those element
+   objects in an array;
+3. re-renders only the tail on each delta.
+
+Step 2 is the important one. On every token the container re-renders with
+`[...frozenElements, newTail]`; the frozen elements are the *same objects*, so
+React sees identical props and bails out of those subtrees. Their DOM is not
+touched again.
+
+That gives one precise rule:
+
+> **Never decorate the tail. Decorate a block that has stopped changing.**
+
+The tail is re-rendered every token, so anything injected there is destroyed
+within a frame (and mermaid would be asked to render a half-written diagram
+dozens of times a second). A frozen block is stable for the rest of the stream,
+so a node added next to it survives — and survives the final settle in the common
+case, because the `pre` element is updated in place rather than replaced.
+
+The same rule covers the two awkward cases for free:
+
+| Situation | Source changes? | Result |
+|---|---|---|
+| Reply streaming, model inside the fence | every token | no timer fires, nothing drawn |
+| Fence closed, prose continues | block froze | drawn immediately, mid-reply |
+| Model pauses inside an open fence | no, for < 220 ms | nothing drawn |
+| Model pauses for longer | **yes** | try to draw; if mermaid rejects, revert silently |
+| Turn ends | no | drawn |
+| Theme switched | no | redrawn with the new tokens |
+
+## 3. Why not a slot
+
+The slot tree has no seat between "Markdown" and "code block". The nearest
+seats are:
+
+- `conversation.chat.node` keyed `assistant-step` — replaces the **entire**
+  assistant body. Taking it means re-implementing Markdown: file links that open
+  the right sidebar, image lightboxes, KaTeX, Shiki highlighting, copy buttons,
+  tables, footnotes, sticky code banners. One block type is not worth that, and
+  it would freeze every future renderer improvement.
+- `conversation.chat.reasoning.body`, `conversation.chat.assistant-actions`,
+  `conversation.chat.message.images` — different parts of the row.
+
+So the plugin decorates instead: **one node added inside
+`[data-code-block-content]`**, and **one CSS rule** that hides the `pre` while
+that node is ready. It never removes, moves, or rewrites a node React owns. The
+copy button keeps reading the hidden `pre`'s `textContent`, so it keeps working;
+the language banner stays where the renderer put it.
+
+`references/practices.md` says not to write DOM outside your component. This is
+the one place where the honest options are "violate that narrowly" or
+"re-implement Markdown"; the violation is bounded to one appended node with no
+mutation of React's nodes, and `tests/dom.test.mjs` pins the behaviour.
+
+## 4. Detection: the fence label is not in the DOM
+
+`CodeBlock` prints the language only when the language is a highlighting one
+(`R_(lang)`); `mermaid` is not, so the banner shows the generic "代码" label and
+the `<code>` element carries no `language-mermaid` class. The fence label is
+effectively invisible.
+
+So detection is by content: the first meaningful line must be a Mermaid diagram
+keyword, after stripping a YAML frontmatter block, `%%` comments, and
+`%%{init}%%` directives. `graph`/`flowchart` additionally require a direction,
+because `graph = build_graph()` is a Python line. Mermaid's parser is the real
+judge: a candidate that does not parse leaves the code block untouched.
+
+## 5. Theme
+
+Mermaid is configured with `theme: 'base'` and theme variables resolved from the
+live `--dsw-alias-*` tokens. Token values are read with a probe element
+(`style.color = var(--token)` → read the computed color) because
+`getPropertyValue` returns unresolved `var()` chains, which Mermaid's colour
+arithmetic cannot use.
+
+Light/dark comes from the luminance of `--dsw-alias-bg-base`, so a theme the
+plugin has never heard of still lands on the right side. A switch rewrites custom
+properties on `documentElement`; observing those attributes re-renders what is on
+screen.
+
+## 6. Where the runtime comes from
+
+`mermaid.min.js` is 3.4 MB. It is a real dependency of this package, and the Host
+half serves it at `/api/mermaid.asset.js` behind `connection.admit` — the same
+authenticated, same-origin channel as the rest of the Web UI.
+
+- Not a CDN: the renderer would change without the plugin changing.
+- Not inlined in `client.js`: that bundle is fetched on every page load, before
+  any diagram exists.
+- `cache-control: no-cache` + ETag: the URL is stable across versions, so
+  `immutable` would pin an old renderer for a year; a 304 costs a few bytes.
+
+## 7. Failure behaviour
+
+- A source Mermaid rejects: no panel, the code block is left exactly as the
+  renderer made it, one line to the browser console. No inline error row, because
+  during streaming an incomplete diagram would flash one.
+- The asset cannot be served: the same silent fallback, plus a Host log naming
+  the missing file (`mermaid asset unavailable: …`).
+- Two installs (reload, HMR): the previous install is disposed first.
+- Uninstall: observer disconnected, every panel and the stylesheet removed.
+
+## 8. Evidence
+
+- `npm test` — 11 checks: classifier cases, loader id, locale injection, patch
+  shape, manifest/files/exports, route-path agreement, runtime file present,
+  nothing appended to `document.body`, install/dispose leaves no style, observer,
+  or global behind.
+- `npm run test:dom` — 14 checks in headless Chrome against a stand-in for the
+  primitive's markup: a flowchart and a sequence diagram draw, plain code is
+  untouched, the `:has()` rule hides the source, the copy source is still
+  readable, a growing source never gets a panel, a settled one draws, the toggle
+  works both ways, a rejected source stays code, and a re-mounted block draws
+  again.
+- Live: the row mounts (`application: applied`). The client half is a page
+  script, so the window needs `⌘R` before it runs.
+
+## 9. Open questions
+
+- An `autoStart`-style preference is not needed; but a user who wants the
+  diagrams *off* for a session must disable the bundle. A config flag would be
+  cheap if it ever comes up.
+- Mermaid supports `click … href` interactions; `securityLevel: 'strict'` blocks
+  them. Loosening it is a security decision, not a rendering one.
+- The DOM contract (`md-code-block`, `data-code-block-content`) is the coupling.
+  The harness pins the behaviour, but a future DSH that renames those attributes
+  would stop the plugin silently — a Host-side version probe could turn that into
+  a visible warning.

@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>dsh-plugin-mermaid harness</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        background: #ffffff;
+        color: #111111;
+        font: 14px/1.5 system-ui, -apple-system, "PingFang SC", sans-serif;
+      }
+      #thread { max-width: 720px; }
+      .md-code-block { margin: 16px 0; border-radius: 8px; background: #f4f4f4; }
+    </style>
+  </head>
+  <body>
+    <!--
+      A stand-in for the shipped code-block primitive's markup. The shapes below
+      are the ones `@deepseek-ai/dsh-client-ui-primitives` renders: a banner with
+      `data-code-block-banner`, and a content cell with `data-code-block-content`
+      holding exactly one `<pre>`.
+
+      The harness exists to prove the parts a unit test cannot: that the panel is
+      mounted at all, that React-style source growth never gets a panel, that the
+      `:has()` rule hides the source, that the toggle restores it, and that a
+      source Mermaid rejects is left alone.
+    -->
+    <div id="thread" data-markdown-variant="body" class="markdown"></div>
+
+    <script>
+      window.__ModuleLoader__ = {
+        load(spec) {
+          window.__spec = spec
+        },
+      }
+    </script>
+    <script src="/client.js"></script>
+    <script>
+      ;(async () => {
+        const results = []
+        const check = (name, pass, extra) => results.push({ name, pass: Boolean(pass), extra: extra ?? '' })
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+        const thread = document.getElementById('thread')
+
+        function makeBlock(source) {
+          const block = document.createElement('div')
+          block.className = 'md-code-block'
+
+          const banner = document.createElement('div')
+          banner.setAttribute('data-code-block-banner', '')
+          const heading = document.createElement('div')
+          heading.className = 'heading'
+          const language = document.createElement('span')
+          language.className = 'language'
+          language.textContent = '代码'
+          heading.appendChild(language)
+          banner.appendChild(heading)
+
+          const content = document.createElement('div')
+          content.setAttribute('data-code-block-content', '')
+          const pre = document.createElement('pre')
+          pre.className = 'shiki'
+          const code = document.createElement('code')
+          code.textContent = source
+          pre.appendChild(code)
+
+          content.appendChild(pre)
+          block.append(banner, content)
+          return block
+        }
+
+        const preOf = (block) => block.querySelector('[data-code-block-content] > pre')
+        const panelOf = (block) => block.querySelector('[data-code-block-content] > .dsh-mermaid')
+        const setSource = (block, text) => {
+          preOf(block).querySelector('code').textContent = text
+        }
+        const ready = (block) => {
+          const panel = panelOf(block)
+          return panel !== null && panel.getAttribute('data-state') === 'ready' && panel.querySelector('svg') !== null
+        }
+
+        const A = makeBlock('flowchart LR\n  A["开始"] --> B["结束"]')
+        const B = makeBlock('sequenceDiagram\n  A->>B: 你好\n  B-->>A: 收到')
+        const C = makeBlock('const answer = 42\nconsole.log(answer)')
+        thread.append(A, B, C)
+
+        const ctx = {
+          locale: {
+            register(namespace, dictionaries) {
+              window.__dicts = dictionaries
+            },
+            bind: () => (key) => key,
+          },
+          effect(fn) {
+            const disposer = fn()
+            ;(window.__disposers ||= []).push(disposer)
+            return () => {}
+          },
+        }
+
+        const module = window.__spec.factory(() => undefined)
+        module.apply(ctx)
+
+        // 1 — completed blocks draw; an ordinary code block does not.
+        await wait(900)
+        check('flowchart renders', ready(A))
+        check('sequence renders', ready(B))
+        check('plain code untouched', panelOf(C) === null)
+        check('source hidden while drawn', getComputedStyle(preOf(A)).display === 'none')
+        check('copy still reads the hidden source', preOf(A).textContent.includes('开始'))
+
+        // 2 — a growing source never gets a panel, then draws once it settles.
+        const D = makeBlock('flowchart LR')
+        thread.append(D)
+        const full = 'flowchart LR\n  X[请求] --> Y{校验}\n  Y -->|通过| Z[写入]\n  Y -->|拒绝| W[报错]'
+        let flashed = false
+        for (let i = 12; i < full.length; i += 4) {
+          setSource(D, full.slice(0, i))
+          await wait(40)
+          if (panelOf(D) !== null) flashed = true
+        }
+        check('no panel while the source is still growing', flashed === false)
+        setSource(D, full)
+        await wait(700)
+        check('panel appears once the source settles', ready(D))
+        check('settled panel actually drew the nodes', panelOf(D)?.innerHTML.includes('校验'))
+
+        // 3 — the toggle swaps between diagram and source without touching React's node.
+        const toggle = panelOf(A).querySelector('button')
+        toggle.click()
+        await wait(60)
+        check('toggle shows the source', getComputedStyle(preOf(A)).display !== 'none')
+        check('toggle hides the diagram', getComputedStyle(panelOf(A).querySelector('.dsh-mermaid-stage')).display === 'none')
+        toggle.click()
+        await wait(60)
+        check('toggle returns to the diagram', getComputedStyle(preOf(A)).display === 'none')
+
+        // 4 — a source Mermaid rejects keeps the code block as it was.
+        const E = makeBlock('flowchart LR\n  A[ --> B')
+        thread.append(E)
+        await wait(900)
+        check('rejected source stays a code block', panelOf(E) === null)
+        check('rejected source is still visible', getComputedStyle(preOf(E)).display !== 'none')
+
+        // 5 — a re-mounted block (React rebuilding the subtree) draws again.
+        A.remove()
+        await wait(80)
+        const A2 = makeBlock('flowchart LR\n  A["开始"] --> B["结束"]')
+        thread.append(A2)
+        await wait(700)
+        check('re-mounted block draws again', ready(A2))
+
+        const summary = {
+          ok: results.every((entry) => entry.pass),
+          passed: results.filter((entry) => entry.pass).length,
+          total: results.length,
+          failed: results.filter((entry) => !entry.pass),
+          mermaid: typeof window.mermaid === 'object' && window.mermaid !== null,
+        }
+        const block = document.createElement('pre')
+        block.id = 'result'
+        block.textContent = JSON.stringify(summary, null, 2)
+        document.body.appendChild(block)
+        document.title = 'RESULT:' + encodeURIComponent(JSON.stringify(summary))
+      })().catch((error) => {
+        const summary = { ok: false, error: String((error && error.stack) || error) }
+        document.title = 'RESULT:' + encodeURIComponent(JSON.stringify(summary))
+      })
+    </script>
+  </body>
+</html>
