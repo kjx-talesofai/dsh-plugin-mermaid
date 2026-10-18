@@ -122,10 +122,19 @@ live `--dsw-alias-*` tokens. Token values are read with a probe element
 `getPropertyValue` returns unresolved `var()` chains, which Mermaid's colour
 arithmetic cannot use.
 
-Light/dark comes from the luminance of `--dsw-alias-bg-base`, so a theme the
-plugin has never heard of still lands on the right side. A switch rewrites custom
-properties on `documentElement`; observing those attributes re-renders what is on
-screen.
+**The probe has to live inside `body`.** The first version appended it to
+`documentElement`, which is above the palette: DSH installs the custom properties
+on `body` (and dark is a separate `body[data-ds-dark-theme]` rule), so every
+`var()` was invalid at computed-value time, every colour fell back to the
+inherited text colour, and a real diagram came out as a field of solid black
+boxes. The probe now goes inside the panel we own, which sits in the same scope
+as the code block; a second probe for a token that cannot exist tells a missing
+token apart from an inherited colour, so an absent token uses this file's own
+fallback instead of whatever it inherited.
+
+Light/dark comes from `body[data-ds-dark-theme]` with a luminance fallback. The
+theme observer watches `body` (class, style, that attribute) and
+`documentElement`, and a scheme change redraws everything already on screen.
 
 ## 6. Where the runtime comes from
 
@@ -138,6 +147,16 @@ authenticated, same-origin channel as the rest of the Web UI.
   any diagram exists.
 - `cache-control: no-cache` + ETag: the URL is stable across versions, so
   `immutable` would pin an old renderer for a year; a 304 costs a few bytes.
+
+## 6b. The header
+
+The code block's own banner labels a Mermaid fence "Code block", because the
+language is not one the highlighter knows, and it offers a copy button but no way
+back. While a diagram is shown the plugin hides the banner wrapper — the same
+`display: none` trick, no node moved — and the panel carries its own bar:
+"Nermaid", a copy button, and a **源码 / 图表** toggle. The toggle is always
+visible: hiding a control until hover is how the first version shipped a diagram
+with no obvious way back to the text.
 
 ## 7. Failure behaviour
 

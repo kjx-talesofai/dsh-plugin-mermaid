@@ -13,6 +13,39 @@
       }
       #thread { max-width: 720px; }
       .md-code-block { margin: 16px 0; border-radius: 8px; background: #f4f4f4; }
+
+      /*
+        The palette, installed the way DSH installs it: custom properties on
+        `body`, with dark as `body[data-ds-dark-theme]`. Reading tokens from
+        anywhere above the body resolves every `var()` to nothing, which is
+        exactly the bug that drew solid black boxes — so the harness has to put
+        them here, not on `:root`.
+
+        `--dsw-alias-bg-layer-1` is deliberately not a neutral: it is the
+        flowchart node fill, and an unlikely colour is what proves the token
+        reached Mermaid instead of a default.
+      */
+      body {
+        --dsw-alias-bg-base: #ffffff;
+        --dsw-alias-markdown-code-block: #f4f4f4;
+        --dsw-alias-markdown-code-block-banner: #ececec;
+        --dsw-alias-bg-layer-1: #123456;
+        --dsw-alias-bg-layer-2: #e8e8e8;
+        --dsw-alias-bg-layer-3: #dddddd;
+        --dsw-alias-label-primary: #111111;
+        --dsw-alias-label-secondary: #444444;
+        --dsw-alias-label-tertiary: #777777;
+        --dsw-alias-border-l1: #e0e0e0;
+        --dsw-alias-border-l2: #cccccc;
+        --dsw-alias-brand-primary: #3a63f0;
+        --dsw-alias-interactive-bg-hover: #e6e6e6;
+      }
+      body[data-ds-dark-theme] {
+        --dsw-alias-bg-base: #151517;
+        --dsw-alias-markdown-code-block: #1b1b1d;
+        --dsw-alias-bg-layer-1: #abcdef;
+        --dsw-alias-label-primary: #eeeeee;
+      }
     </style>
   </head>
   <body>
@@ -48,6 +81,9 @@
           const block = document.createElement('div')
           block.className = 'md-code-block'
 
+          // The primitive wraps the banner: `bannerWrap > [data-code-block-banner]`.
+          const bannerWrap = document.createElement('div')
+          bannerWrap.className = 'bannerWrap'
           const banner = document.createElement('div')
           banner.setAttribute('data-code-block-banner', '')
           const heading = document.createElement('div')
@@ -57,6 +93,7 @@
           language.textContent = '代码'
           heading.appendChild(language)
           banner.appendChild(heading)
+          bannerWrap.appendChild(banner)
 
           const content = document.createElement('div')
           content.setAttribute('data-code-block-content', '')
@@ -67,7 +104,7 @@
           pre.appendChild(code)
 
           content.appendChild(pre)
-          block.append(banner, content)
+          block.append(bannerWrap, content)
           return block
         }
 
@@ -78,7 +115,7 @@
         }
         const ready = (block) => {
           const panel = panelOf(block)
-          return panel !== null && panel.getAttribute('data-state') === 'ready' && panel.querySelector('svg') !== null
+          return panel !== null && panel.getAttribute('data-state') === 'ready' && panel.querySelector('.dsh-mermaid-stage svg') !== null
         }
 
         const A = makeBlock('flowchart LR\n  A["开始"] --> B["结束"]')
@@ -110,6 +147,19 @@
         check('plain code untouched', panelOf(C) === null)
         check('source hidden while drawn', getComputedStyle(preOf(A)).display === 'none')
         check('copy still reads the hidden source', preOf(A).textContent.includes('开始'))
+        check(
+          'node fill comes from the theme token, not from a default',
+          /#123456|rgb\(18,\s*52,\s*86\)/i.test(panelOf(A).innerHTML),
+          panelOf(A).innerHTML.slice(0, 120),
+        )
+        check('the diagram is not a field of black boxes', !/fill="#000000"/i.test(panelOf(A).innerHTML))
+        check('the switch-back control is visible without hovering', getComputedStyle(panelOf(A).querySelector('.dsh-mermaid-toggle')).opacity !== '0')
+        check(
+          'the primitive banner is replaced, not duplicated',
+          getComputedStyle(A.querySelector('[data-code-block-banner]').parentElement).display === 'none',
+        )
+        check('the panel bar names the renderer', panelOf(A).querySelector('.dsh-mermaid-name').textContent === 'Mermaid')
+        check('a copy button is present', panelOf(A).querySelector('.dsh-mermaid-copy') !== null)
 
         // 2 — a growing source never gets a panel, then draws once it settles.
         const D = makeBlock('flowchart LR')
@@ -128,7 +178,7 @@
         check('settled panel actually drew the nodes', panelOf(D)?.innerHTML.includes('校验'))
 
         // 3 — the toggle swaps between diagram and source without touching React's node.
-        const toggle = panelOf(A).querySelector('button')
+        const toggle = panelOf(A).querySelector('.dsh-mermaid-toggle')
         toggle.click()
         await wait(60)
         check('toggle shows the source', getComputedStyle(preOf(A)).display !== 'none')
@@ -151,6 +201,15 @@
         thread.append(A2)
         await wait(700)
         check('re-mounted block draws again', ready(A2))
+
+        // 6 — the palette moves to body[data-ds-dark-theme]; diagrams follow.
+        document.body.setAttribute('data-ds-dark-theme', '')
+        await wait(800)
+        check(
+          'dark theme redraws from the dark palette',
+          /#abcdef|rgb\(171,\s*205,\s*239\)/i.test(panelOf(A2)?.innerHTML ?? ''),
+          (panelOf(A2)?.innerHTML ?? '').slice(0, 120),
+        )
 
         const summary = {
           ok: results.every((entry) => entry.pass),

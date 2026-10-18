@@ -14,9 +14,10 @@ flowchart LR
 ```
 ````
 
-You see the diagram. Hover it for a source toggle; the code block's own copy
-button still copies the Mermaid source, because the plugin never touches the
-`<pre>` React owns — it adds a sibling and hides the original with one CSS rule.
+You see the diagram, under a small bar that names it and offers **源码**
+(source) and copy. The block's own "Code block" banner is hidden while the
+diagram is shown, because the plugin never touches the `<pre>` React owns — it
+adds a sibling and hides the original with CSS.
 
 ## Why this is not a Markdown plugin
 

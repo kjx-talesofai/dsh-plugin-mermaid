@@ -62,13 +62,17 @@ window.__ModuleLoader__.load({
     const CACHE_LIMIT = 24
 
     const zh = {
-      'mermaid.source': '查看源码',
-      'mermaid.diagram': '查看图表',
+      'mermaid.source': '源码',
+      'mermaid.diagram': '图表',
+      'mermaid.copy': '复制',
+      'mermaid.copied': '已复制',
       'mermaid.diagram.label': 'Mermaid 图表',
     }
     const en = {
-      'mermaid.source': 'Show source',
-      'mermaid.diagram': 'Show diagram',
+      'mermaid.source': 'Source',
+      'mermaid.diagram': 'Diagram',
+      'mermaid.copy': 'Copy',
+      'mermaid.copied': 'Copied',
       'mermaid.diagram.label': 'Mermaid diagram',
     }
 
@@ -152,56 +156,70 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Resolve a theme token to a concrete color. `getPropertyValue` returns the
-     * raw custom-property text (`var(--x)` chains and all), which mermaid cannot
-     * do arithmetic on; assigning it as `color` and reading the computed value
-     * makes the browser resolve it for us.
+     * Resolve one theme token inside a host element to a concrete color.
      *
+     * The palette is installed on `document.body` (`body[data-ds-dark-theme]`
+     * swaps it), so a probe appended anywhere above the body sees no tokens and
+     * every `var()` falls back to the inherited text colour — which is how the
+     * first version drew solid black boxes. The probe therefore goes *inside the
+     * panel*, which sits in the same scope as the code block it replaces.
+     *
+     * @param host element inside the themed scope.
      * @param token CSS custom property name.
-     * @param fallback value when the token is absent.
-     * @returns a CSS color string the browser understands.
+     * @returns the computed color, or '' when the token resolves to nothing.
      */
-    function resolveToken(token, fallback) {
+    function probeColor(host, token) {
       const probe = document.createElement('span')
-      probe.style.color = `var(${token})`
       probe.style.position = 'absolute'
       probe.style.opacity = '0'
       probe.style.pointerEvents = 'none'
-      document.documentElement.appendChild(probe)
+      probe.style.color = `var(${token})`
+      host.appendChild(probe)
       const value = getComputedStyle(probe).color
       probe.remove()
-      return value && value !== '' ? value : fallback
+      return value || ''
     }
 
     /**
      * Read the live theme into mermaid's `base` theme variables, so diagrams
      * follow light/dark instead of carrying their own palette.
      *
+     * A token the current theme does not define must fall back to this file's
+     * own value, not to whatever the probe happened to inherit; the sentinel
+     * probe is what tells the two apart.
+     *
+     * @param host element inside the themed scope.
      * @returns variables plus the pieces the caller needs.
      */
-    function readTheme() {
+    function readTheme(host) {
+      const missing = probeColor(host, '--dsh-mermaid-token-that-does-not-exist')
+      const color = (token, fallback) => {
+        const value = probeColor(host, token)
+        return value === '' || value === missing ? fallback : value
+      }
+
       const dark = (() => {
-        const bg = resolveToken('--dsw-alias-bg-base', 'rgb(255, 255, 255)')
+        if (document.body.hasAttribute('data-ds-dark-theme')) return true
+        const bg = color('--dsw-alias-bg-base', 'rgb(255, 255, 255)')
         const match = /rgba?\(([^)]+)\)/.exec(bg)
         if (!match) return false
-        const parts = match[1].split(/[,\s/]+/).map(Number)
-        const [r, g, b] = parts
+        const [r, g, b] = match[1].split(/[,\s/]+/).map(Number)
         if (![r, g, b].every(Number.isFinite)) return false
         return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.45
       })()
 
-      const surface = resolveToken('--dsw-alias-markdown-code-block', dark ? '#141414' : '#f7f7f7')
-      const layer1 = resolveToken('--dsw-alias-bg-layer-1', dark ? '#1b1b1b' : '#ffffff')
-      const layer2 = resolveToken('--dsw-alias-bg-layer-2', dark ? '#232323' : '#f2f2f2')
-      const layer3 = resolveToken('--dsw-alias-bg-layer-3', dark ? '#2a2a2a' : '#eaeaea')
-      const ink = resolveToken('--dsw-alias-label-primary', dark ? '#e8e8e8' : '#1a1a1a')
-      const inkSoft = resolveToken('--dsw-alias-label-secondary', dark ? '#b4b4b4' : '#4a4a4a')
-      const inkDim = resolveToken('--dsw-alias-label-tertiary', dark ? '#8a8a8a' : '#6a6a6a')
-      const border = resolveToken('--dsw-alias-border-l2', dark ? '#3a3a3a' : '#d8d8d8')
-      const borderSoft = resolveToken('--dsw-alias-border-l1', dark ? '#2e2e2e' : '#e4e4e4')
-      const accent = resolveToken('--dsw-alias-brand-primary', dark ? '#7aa2ff' : '#3a63f0')
+      const surface = color('--dsw-alias-markdown-code-block', dark ? '#141414' : '#f7f7f7')
+      const layer1 = color('--dsw-alias-bg-layer-1', dark ? '#1b1b1b' : '#ffffff')
+      const layer2 = color('--dsw-alias-bg-layer-2', dark ? '#232323' : '#f2f2f2')
+      const layer3 = color('--dsw-alias-bg-layer-3', dark ? '#2a2a2a' : '#eaeaea')
+      const ink = color('--dsw-alias-label-primary', dark ? '#e8e8e8' : '#1a1a1a')
+      const inkSoft = color('--dsw-alias-label-secondary', dark ? '#b4b4b4' : '#4a4a4a')
+      const inkDim = color('--dsw-alias-label-tertiary', dark ? '#8a8a8a' : '#6a6a6a')
+      const border = color('--dsw-alias-border-l2', dark ? '#3a3a3a' : '#d8d8d8')
+      const borderSoft = color('--dsw-alias-border-l1', dark ? '#2e2e2e' : '#e4e4e4')
+      const accent = color('--dsw-alias-brand-primary', dark ? '#7aa2ff' : '#3a63f0')
 
-      const fontFamily = getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif'
+      const fontFamily = getComputedStyle(host).fontFamily || 'system-ui, sans-serif'
 
       return {
         dark,
@@ -255,57 +273,74 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** The stylesheet. Two rules do the work; everything else is the panel. */
+    /** The stylesheet. The `:has()` rules do the work; the rest is the panel. */
     const CSS = `
 .dsh-mermaid {
-  position: relative;
   display: block;
   box-sizing: border-box;
-  padding: 14px 12px 12px;
-  border-radius: 8px;
+  padding-bottom: 10px;
 }
 .dsh-mermaid[data-state="pending"] { display: none; }
+/* A bar of our own: the primitive's banner would say "Code block" over a
+   diagram, and it is the one thing that can carry controls for both views. */
+.dsh-mermaid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--dsl-code-block-banner-background-color, transparent);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 16px;
+}
+.dsh-mermaid-name { letter-spacing: 0.01em; }
+.dsh-mermaid-actions { display: flex; align-items: center; gap: 6px; }
+.dsh-mermaid-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  /* Not a hover-only affordance: getting the source back is half the feature. */
+  opacity: 0.78;
+  transition: opacity 120ms ease, color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+.dsh-mermaid-button:hover,
+.dsh-mermaid-button:focus-visible {
+  opacity: 1;
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-mermaid-button:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-mermaid-button[data-copied="1"] { opacity: 1; color: var(--dsw-alias-state-success-primary); }
+.dsh-mermaid-copy { padding: 0 6px; }
 .dsh-mermaid-stage {
   display: flex;
   justify-content: center;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+  padding: 2px 12px;
 }
 .dsh-mermaid-stage > svg {
   display: block;
   max-width: 100%;
   height: auto;
 }
-.dsh-mermaid-toggle {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
-}
-.dsh-mermaid:hover .dsh-mermaid-toggle,
-.dsh-mermaid:focus-within .dsh-mermaid-toggle { opacity: 1; }
-.dsh-mermaid-toggle:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-primary);
-}
-.dsh-mermaid-toggle:focus-visible {
-  opacity: 1;
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: 1px;
-}
-/* The rendered panel replaces the source; the copy button still reads it. */
+/* The diagram replaces the source; the copy button still reads it. */
 [data-code-block-content]:has(> .dsh-mermaid[data-state="ready"]) > :not(.dsh-mermaid) {
   display: none;
 }
@@ -313,13 +348,29 @@ window.__ModuleLoader__.load({
 [data-code-block-content]:has(> .dsh-mermaid[data-state="ready"][data-source="1"]) > :not(.dsh-mermaid) {
   display: block;
 }
+/* Its banner would read "Code block" above a diagram, and the panel has its
+   own bar. The wrapper is selected the way the host selects it. */
+.md-code-block:has([data-code-block-content] > .dsh-mermaid[data-state="ready"]) > :has(> [data-code-block-banner]) {
+  display: none;
+}
 .dsh-mermaid[data-source="1"] .dsh-mermaid-stage { display: none; }
 `
 
-    const TOGGLE_ICON =
-      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">' +
+    const SOURCE_ICON =
+      '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">' +
       '<path d="M5.75 4.25 2 8l3.75 3.75M10.25 4.25 14 8l-3.75 3.75" fill="none" stroke="currentColor" ' +
       'stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+
+    const COPY_ICON =
+      '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">' +
+      '<rect x="5.5" y="5.5" width="8" height="8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/>' +
+      '<path d="M10.5 5.5v-1a1.6 1.6 0 0 0-1.6-1.6H4.1A1.6 1.6 0 0 0 2.5 4.5v4.8a1.6 1.6 0 0 0 1.6 1.6h1" fill="none" ' +
+      'stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>'
+
+    const COPIED_ICON =
+      '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">' +
+      '<path d="M3.25 8.5 6.5 11.75 12.75 4.75" fill="none" stroke="currentColor" stroke-width="1.6" ' +
+      'stroke-linecap="round" stroke-linejoin="round"/></svg>'
 
     return {
       inject: ['locale'],
@@ -418,8 +469,8 @@ window.__ModuleLoader__.load({
             return runtimePromise
           }
 
-          function configure(api) {
-            const theme = readTheme()
+          function configure(api, host) {
+            const theme = readTheme(host)
             const key = JSON.stringify(theme.variables)
             if (key === configuredKey) return theme
             configuredKey = key
@@ -440,6 +491,12 @@ window.__ModuleLoader__.load({
 
           // ------------------------------------------------------------- panels
 
+          /**
+           * Build (or reuse) the panel: a bar with the name, a copy button and the
+           * source toggle, then the diagram stage. The bar replaces the
+           * primitive's banner, which would otherwise label a diagram
+           * "Code block" and offer no way back to the source.
+           */
           function ensurePanel(pre, state) {
             const sibling = pre.nextElementSibling
             if (sibling !== null && sibling.classList.contains('dsh-mermaid')) {
@@ -454,19 +511,53 @@ window.__ModuleLoader__.load({
             panel.setAttribute('data-state', 'pending')
             panel.setAttribute('data-source', '0')
             panel.setAttribute('role', 'figure')
+            panel.setAttribute('aria-label', t('mermaid.diagram.label'))
 
-            const stage = document.createElement('div')
-            stage.className = 'dsh-mermaid-stage'
+            const bar = document.createElement('div')
+            bar.className = 'dsh-mermaid-bar'
+
+            const name = document.createElement('span')
+            name.className = 'dsh-mermaid-name'
+            name.textContent = 'Mermaid'
+
+            const actions = document.createElement('div')
+            actions.className = 'dsh-mermaid-actions'
+
+            const copy = document.createElement('button')
+            copy.type = 'button'
+            copy.className = 'dsh-mermaid-button dsh-mermaid-copy'
+            copy.innerHTML = COPY_ICON
+            copy.title = t('mermaid.copy')
+            copy.setAttribute('aria-label', t('mermaid.copy'))
+            copy.addEventListener('click', () => {
+              const clipboard = globalThis.navigator?.clipboard
+              if (typeof clipboard?.writeText !== 'function') return
+              copy.innerHTML = COPIED_ICON
+              copy.setAttribute('data-copied', '1')
+              copy.title = t('mermaid.copied')
+              const settle = () => {
+                copy.innerHTML = COPY_ICON
+                copy.removeAttribute('data-copied')
+                copy.title = t('mermaid.copy')
+              }
+              clipboard.writeText(sourceOf(pre)).then(
+                () => {
+                  setTimeout(settle, 1200)
+                },
+                settle,
+              )
+            })
 
             const toggle = document.createElement('button')
             toggle.type = 'button'
-            toggle.className = 'dsh-mermaid-toggle'
+            toggle.className = 'dsh-mermaid-button dsh-mermaid-toggle'
             toggle.setAttribute('aria-pressed', 'false')
-            toggle.innerHTML = TOGGLE_ICON
+            toggle.innerHTML = `${SOURCE_ICON}<span class="dsh-mermaid-toggle-label"></span>`
 
             const label = (showingSource) => {
-              toggle.title = showingSource ? t('mermaid.diagram') : t('mermaid.source')
-              toggle.setAttribute('aria-label', toggle.title)
+              const text = showingSource ? t('mermaid.diagram') : t('mermaid.source')
+              toggle.querySelector('.dsh-mermaid-toggle-label').textContent = text
+              toggle.title = text
             }
             label(false)
 
@@ -477,7 +568,12 @@ window.__ModuleLoader__.load({
               label(showingSource)
             })
 
-            panel.append(stage, toggle)
+            const stage = document.createElement('div')
+            stage.className = 'dsh-mermaid-stage'
+
+            actions.append(copy, toggle)
+            bar.append(name, actions)
+            panel.append(bar, stage)
             pre.after(panel)
             state.panel = panel
             panels.add(panel)
@@ -520,7 +616,10 @@ window.__ModuleLoader__.load({
             }
             if (disposed || !pre.isConnected || sourceOf(pre) !== text) return
 
-            const theme = configure(api)
+            // The panel exists before the theme is read: it is the element the
+            // token probes live in, and it is inside the palette's scope.
+            const panel = ensurePanel(pre, state)
+            const theme = configure(api, panel)
             const key = `${theme.dark ? 'd' : 'l'}\u0000${text}`
             const cached = cache.get(key)
             if (cached !== undefined) {
@@ -601,8 +700,10 @@ window.__ModuleLoader__.load({
           domObserver.observe(document.body, { childList: true, subtree: true, characterData: true })
 
           // A theme switch rewrites custom properties, not the Markdown: redraw
-          // what is already on screen instead of waiting for a new message.
-          const themeObserver = new MutationObserver(() => {
+          // what is already on screen instead of waiting for a new message. The
+          // palette lives on `body` (dark is `body[data-ds-dark-theme]`), so the
+          // body is the element that actually changes.
+          const redrawAll = () => {
             configuredKey = ''
             for (const pre of tracked) {
               const state = states.get(pre)
@@ -617,6 +718,12 @@ window.__ModuleLoader__.load({
                 schedule(pre, 0)
               }
             }
+          }
+
+          const themeObserver = new MutationObserver(redrawAll)
+          themeObserver.observe(document.body, {
+            attributes: true,
+            attributeFilter: ['class', 'style', 'data-ds-dark-theme'],
           })
           themeObserver.observe(document.documentElement, {
             attributes: true,
@@ -624,17 +731,7 @@ window.__ModuleLoader__.load({
           })
 
           const scheme = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null
-          const onScheme = () => {
-            configuredKey = ''
-            for (const pre of tracked) {
-              const state = states.get(pre)
-              if (state === undefined || !pre.isConnected) continue
-              if (state.text !== undefined && state.readyText === state.text) {
-                state.readyText = null
-                schedule(pre, 0)
-              }
-            }
-          }
+          const onScheme = () => redrawAll()
           scheme?.addEventListener('change', onScheme)
 
           // ------------------------------------------------------------- styles

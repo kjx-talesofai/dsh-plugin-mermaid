@@ -56,7 +56,9 @@ function run() {
 let failure = null
 try {
   const { code, stdout, stderr } = await run()
-  const match = /RESULT:([^<"]+)/.exec(stdout)
+  // The page sets the title; the same literal also appears in the inline
+  // script source, so anchor on the title element.
+  const match = /<title>RESULT:([^<]*)<\/title>/.exec(stdout)
   if (match === null) {
     failure = `harness did not report (chrome exit ${code})\n${stderr.slice(-2000)}`
   } else {
