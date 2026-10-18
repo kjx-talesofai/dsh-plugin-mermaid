@@ -19,6 +19,14 @@ You see the diagram, under a small bar that names it and offers **源码**
 diagram is shown, because the plugin never touches the `<pre>` React owns — it
 adds a sibling and hides the original with CSS.
 
+**Copy follows the view.** With the diagram on screen the button puts a PNG on
+the clipboard (2–3× the drawn size, on the block's own surface colour, so it
+pastes into a document without a transparent-background surprise); with the
+source on screen it copies the Mermaid text. Browser clipboards will not take an
+SVG reliably, so the diagram is drawn through a canvas first — which is also why
+Mermaid runs with `htmlLabels: false`: `foreignObject` HTML does not survive that
+trip.
+
 ## Why this is not a Markdown plugin
 
 There is no slot between "Markdown" and "code block". The only seat a plugin can

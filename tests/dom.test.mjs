@@ -1,9 +1,14 @@
 /**
- * Headless-Chrome run of tests/harness.html.
+ * Headless-Chrome run of tests/harness.html, driven over CDP.
  *
- * Unit tests can prove the source classifier; only a real browser can prove that
- * `:has()` hides the `<pre>`, that Mermaid measures text correctly, and that the
- * panel survives while the source grows. Skipped where Chrome is absent (CI).
+ * The earlier version used `--dump-dom --virtual-time-budget`, which reports as
+ * soon as its virtual budget is spent: timers are fast-forwarded, but an image
+ * decode or a `canvas.toBlob` is not, so the clipboard assertion raced the
+ * rasteriser and failed for the wrong reason. Driving the page with CDP and
+ * awaiting the harness's own promise removes the race and gives structured
+ * results instead of a title to parse.
+ *
+ * Skipped where Chrome is absent (CI).
  */
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -26,47 +31,108 @@ if (chrome === undefined) {
 
 const server = await startServer()
 const profile = mkdtempSync(join(tmpdir(), 'dsh-mermaid-harness-'))
-
-function run() {
-  const args = [
+const child = spawn(
+  chrome,
+  [
     '--headless=new',
     '--disable-gpu',
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-extensions',
+    '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
-    '--virtual-time-budget=20000',
-    '--dump-dom',
-    server.url,
-  ]
-  return new Promise((resolve) => {
-    const child = spawn(chrome, args, { stdio: ['ignore', 'pipe', 'pipe'] })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.setEncoding('utf8').on('data', (chunk) => {
-      stdout += chunk
-    })
+    '--window-size=1000,1400',
+    `${server.url}?manual=1`,
+  ],
+  { stdio: ['ignore', 'ignore', 'pipe'] },
+)
+
+/** @returns {Promise<string>} the browser's DevTools websocket URL. */
+function devtoolsUrl() {
+  return new Promise((resolve, reject) => {
+    let buffer = ''
+    const timer = setTimeout(() => reject(new Error('Chrome never announced its DevTools endpoint')), 20000)
     child.stderr.setEncoding('utf8').on('data', (chunk) => {
-      stderr += chunk
+      buffer += chunk
+      const match = /DevTools listening on (ws:\/\/\S+)/.exec(buffer)
+      if (match !== null) {
+        clearTimeout(timer)
+        resolve(match[1])
+      }
     })
-    child.on('close', (code) => resolve({ code, stdout, stderr }))
+    child.on('exit', () => {
+      clearTimeout(timer)
+      reject(new Error('Chrome exited before it was ready'))
+    })
   })
 }
 
+/** @returns {Promise<{send: Function, close: Function}>} a tiny CDP connection. */
+async function connect(browserUrl) {
+  const origin = new URL(browserUrl).host
+  const targets = await (await fetch(`http://${origin}/json/list`)).json()
+  const page = targets.find((target) => target.type === 'page' && target.url.startsWith(server.url))
+  if (page === undefined) throw new Error(`no page target among ${targets.map((target) => target.type).join(', ')}`)
+
+  const socket = new WebSocket(page.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true })
+    socket.addEventListener('error', () => reject(new Error('CDP socket failed')), { once: true })
+  })
+
+  let nextId = 1
+  const pending = new Map()
+  socket.addEventListener('message', (event) => {
+    const message = JSON.parse(event.data)
+    const entry = pending.get(message.id)
+    if (entry === undefined) return
+    pending.delete(message.id)
+    if (message.error !== undefined) entry.reject(new Error(JSON.stringify(message.error)))
+    else entry.resolve(message.result)
+  })
+
+  const send = (method, params = {}) => {
+    const id = nextId++
+    socket.send(JSON.stringify({ id, method, params }))
+    return new Promise((resolve, reject) => pending.set(id, { resolve, reject }))
+  }
+
+  return { send, close: () => socket.close() }
+}
+
 let failure = null
+let session = null
 try {
-  const { code, stdout, stderr } = await run()
-  // The page sets the title; the same literal also appears in the inline
-  // script source, so anchor on the title element.
-  const match = /<title>RESULT:([^<]*)<\/title>/.exec(stdout)
-  if (match === null) {
-    failure = `harness did not report (chrome exit ${code})\n${stderr.slice(-2000)}`
+  const cdp = await connect(await devtoolsUrl())
+  session = cdp
+
+  // The page is navigated by the command line, so the target exists before the
+  // document does; wait for the harness to be defined rather than assuming.
+  const deadline = Date.now() + 15000
+  for (;;) {
+    const probe = await cdp.send('Runtime.evaluate', { expression: 'typeof window.__runHarness', returnByValue: true })
+    if (probe?.result?.value === 'function') break
+    if (Date.now() > deadline) throw new Error('the harness never loaded')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+
+  const result = await cdp.send('Runtime.evaluate', {
+    expression: 'window.__runHarness()',
+    awaitPromise: true,
+    returnByValue: true,
+  })
+  if (result?.exceptionDetails !== undefined) {
+    failure = JSON.stringify(result.exceptionDetails, null, 2)
   } else {
-    const summary = JSON.parse(decodeURIComponent(match[1]))
-    if (summary.ok !== true) failure = JSON.stringify(summary, null, 2)
+    const summary = result?.result?.value
+    if (summary?.ok !== true) failure = JSON.stringify(summary, null, 2)
     else console.log(`ok — ${summary.passed}/${summary.total} checks, mermaid runtime loaded: ${summary.mermaid}`)
   }
+} catch (error) {
+  failure = String(error?.stack ?? error)
 } finally {
+  session?.close()
+  child.kill('SIGKILL')
   await server.close()
   rmSync(profile, { recursive: true, force: true })
 }

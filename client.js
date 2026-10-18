@@ -65,6 +65,8 @@ window.__ModuleLoader__.load({
       'mermaid.source': '源码',
       'mermaid.diagram': '图表',
       'mermaid.copy': '复制',
+      'mermaid.copyImage': '复制图片',
+      'mermaid.copySource': '复制源码',
       'mermaid.copied': '已复制',
       'mermaid.diagram.label': 'Mermaid 图表',
     }
@@ -72,6 +74,8 @@ window.__ModuleLoader__.load({
       'mermaid.source': 'Source',
       'mermaid.diagram': 'Diagram',
       'mermaid.copy': 'Copy',
+      'mermaid.copyImage': 'Copy image',
+      'mermaid.copySource': 'Copy source',
       'mermaid.copied': 'Copied',
       'mermaid.diagram.label': 'Mermaid diagram',
     }
@@ -271,6 +275,108 @@ window.__ModuleLoader__.load({
           taskTextOutsideColor: inkSoft,
         },
       }
+    }
+
+    /**
+     * Write plain text to the clipboard.
+     *
+     * @param text value to copy.
+     * @returns a promise that rejects when the API is unavailable.
+     */
+    async function copyText(text) {
+      const clipboard = globalThis.navigator?.clipboard
+      if (typeof clipboard?.writeText !== 'function') throw new Error('clipboard text unsupported')
+      await clipboard.writeText(text)
+    }
+
+    /**
+     * Write the rendered diagram to the clipboard as a PNG.
+     *
+     * Browsers cannot reliably put an SVG on the clipboard, so the diagram is
+     * drawn into a canvas and encoded. The surface behind it comes from the same
+     * theme token as the block, so a dark-theme diagram does not paste as light
+     * text on a transparent background.
+     *
+     * @param panel the panel holding the diagram.
+     * @returns a promise that rejects when the diagram cannot be rasterised.
+     */
+    async function copyImage(panel) {
+      const clipboard = globalThis.navigator?.clipboard
+      const ClipboardItemCtor = globalThis.ClipboardItem
+      if (typeof clipboard?.write !== 'function' || typeof ClipboardItemCtor !== 'function') {
+        throw new Error('clipboard image unsupported')
+      }
+      const png = await rasterise(panel)
+      await clipboard.write([new ClipboardItemCtor({ 'image/png': png })])
+    }
+
+    /**
+     * Serialise the panel's SVG through an `<img>` and a canvas.
+     *
+     * @param panel the panel holding the diagram.
+     * @returns the encoded PNG blob.
+     */
+    async function rasterise(panel) {
+      const svg = panel.querySelector('.dsh-mermaid-stage > svg')
+      if (svg === null) throw new Error('no diagram to copy')
+
+      const viewBox = svg.viewBox?.baseVal
+      const box = svg.getBoundingClientRect()
+      const width = Math.max(1, Math.round(viewBox?.width || box.width || 640))
+      const height = Math.max(1, Math.round(viewBox?.height || box.height || 360))
+      // 2x is the floor (a 1x PNG looks soft when pasted into a document); 3x is
+      // the ceiling, so a very large diagram cannot allocate an enormous canvas.
+      const scale = Math.min(3, Math.max(2, 1600 / Math.max(width, height)))
+
+      const clone = svg.cloneNode(true)
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+      clone.setAttribute('width', String(width))
+      clone.setAttribute('height', String(height))
+      clone.removeAttribute('style')
+
+      const markup = new XMLSerializer().serializeToString(clone)
+      const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }))
+      try {
+        const image = await loadImage(url)
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.round(width * scale)
+        canvas.height = Math.round(height * scale)
+        const context = canvas.getContext('2d')
+        if (context === null) throw new Error('no 2d context')
+        context.fillStyle = surfaceOf(panel)
+        context.fillRect(0, 0, canvas.width, canvas.height)
+        context.drawImage(image, 0, 0, canvas.width, canvas.height)
+        return await new Promise((resolve, reject) => {
+          canvas.toBlob((value) => (value === null ? reject(new Error('png encode failed')) : resolve(value)), 'image/png')
+        })
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    }
+
+    /**
+     * @param url object URL of the SVG.
+     * @returns the decoded image, ready to draw.
+     */
+    function loadImage(url) {
+      return new Promise((resolve, reject) => {
+        const image = new Image()
+        image.onload = () => resolve(image)
+        image.onerror = () => reject(new Error('the diagram could not be drawn'))
+        image.src = url
+      })
+    }
+
+    /**
+     * The colour behind the diagram, from the same token the block uses.
+     *
+     * @param panel element inside the themed scope.
+     * @returns a CSS colour.
+     */
+    function surfaceOf(panel) {
+      const missing = probeColor(panel, '--dsh-mermaid-token-that-does-not-exist')
+      const surface = probeColor(panel, '--dsw-alias-markdown-code-block')
+      return surface === '' || surface === missing ? '#ffffff' : surface
     }
 
     /** The stylesheet. The `:has()` rules do the work; the rest is the panel. */
@@ -482,7 +588,10 @@ window.__ModuleLoader__.load({
               fontFamily: theme.fontFamily,
               // A rejected diagram must not paint an error graphic into <body>.
               suppressErrorRendering: true,
-              flowchart: { htmlLabels: true, useMaxWidth: true },
+              // SVG <text>, not foreignObject HTML: a diagram has to be rasterisable
+              // with canvas when the user copies it as an image.
+              htmlLabels: false,
+              flowchart: { htmlLabels: false, useMaxWidth: true },
               sequence: { useMaxWidth: true },
               gantt: { useMaxWidth: true },
             })
@@ -527,25 +636,32 @@ window.__ModuleLoader__.load({
             copy.type = 'button'
             copy.className = 'dsh-mermaid-button dsh-mermaid-copy'
             copy.innerHTML = COPY_ICON
-            copy.title = t('mermaid.copy')
-            copy.setAttribute('aria-label', t('mermaid.copy'))
+            copy.title = t('mermaid.copyImage')
+            copy.setAttribute('aria-label', copy.title)
+
+            /**
+             * Copy what is on screen: the picture while the diagram is shown, the
+             * source while it is not. An image write can fail (no ClipboardItem,
+             * an un-rasterisable diagram); falling back to the source still beats
+             * a button that silently does nothing.
+             */
             copy.addEventListener('click', () => {
-              const clipboard = globalThis.navigator?.clipboard
-              if (typeof clipboard?.writeText !== 'function') return
-              copy.innerHTML = COPIED_ICON
-              copy.setAttribute('data-copied', '1')
-              copy.title = t('mermaid.copied')
+              const showingSource = panel.getAttribute('data-source') === '1'
               const settle = () => {
-                copy.innerHTML = COPY_ICON
-                copy.removeAttribute('data-copied')
-                copy.title = t('mermaid.copy')
+                copy.innerHTML = COPIED_ICON
+                copy.setAttribute('data-copied', '1')
+                copy.title = t('mermaid.copied')
+                setTimeout(() => {
+                  copy.innerHTML = COPY_ICON
+                  copy.removeAttribute('data-copied')
+                  copy.title = showingSource ? t('mermaid.copySource') : t('mermaid.copyImage')
+                }, 1200)
               }
-              clipboard.writeText(sourceOf(pre)).then(
-                () => {
-                  setTimeout(settle, 1200)
-                },
-                settle,
-              )
+              const attempt = showingSource ? copyText(sourceOf(pre)) : copyImage(panel)
+              attempt.then(settle, (error) => {
+                console.debug('[mermaid] image copy failed:', error?.message ?? error)
+                copyText(sourceOf(pre)).then(settle, () => {})
+              })
             })
 
             const toggle = document.createElement('button')
@@ -558,6 +674,10 @@ window.__ModuleLoader__.load({
               const text = showingSource ? t('mermaid.diagram') : t('mermaid.source')
               toggle.querySelector('.dsh-mermaid-toggle-label').textContent = text
               toggle.title = text
+              if (copy.getAttribute('data-copied') !== '1') {
+                copy.title = showingSource ? t('mermaid.copySource') : t('mermaid.copyImage')
+                copy.setAttribute('aria-label', copy.title)
+              }
             }
             label(false)
 

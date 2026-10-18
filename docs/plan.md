@@ -158,6 +158,25 @@ back. While a diagram is shown the plugin hides the banner wrapper — the same
 visible: hiding a control until hover is how the first version shipped a diagram
 with no obvious way back to the text.
 
+## 6c. Copy
+
+The control copies what is in front of the user: a PNG while the diagram is
+shown, the Mermaid source while the source is shown. The button's title follows
+the mode (`复制图片` / `复制源码`), so the two never have to be guessed.
+
+An SVG cannot be put on a clipboard reliably (Chromium accepts `image/png` and
+`text/html`; `image/svg+xml` is not a supported clipboard flavour), so the
+diagram is serialised, loaded through an `<img>`, and drawn into a canvas at 2–3×
+the natural size. That path is exactly why `flowchart.htmlLabels` is `false`:
+`<foreignObject>` content does not render when an SVG is used as an image, so a
+diagram built from HTML labels would rasterise with empty boxes.
+
+The canvas is filled with `--dsw-alias-markdown-code-block` first, so a diagram
+from a dark theme pastes as a dark card rather than light text on transparency.
+If the image write fails for any reason the code falls back to copying the
+source; a button that silently does nothing is worse than one that copies the
+next-best thing.
+
 ## 7. Failure behaviour
 
 - A source Mermaid rejects: no panel, the code block is left exactly as the
@@ -174,7 +193,7 @@ with no obvious way back to the text.
   shape, manifest/files/exports, route-path agreement, runtime file present,
   nothing appended to `document.body`, install/dispose leaves no style, observer,
   or global behind.
-- `npm run test:dom` — 21 checks in headless Chrome against a stand-in for the
+- `npm run test:dom` — 27 checks in headless Chrome against a stand-in for the
   primitive's markup, with the palette installed on `body` the way DSH installs
   it: a flowchart and a sequence diagram draw, the node fill comes from the
   theme token (and is never `fill="#000000"`), plain code is untouched, the
@@ -182,8 +201,14 @@ with no obvious way back to the text.
   primitive banner is replaced rather than duplicated, the bar names the
   renderer and carries copy and an always-visible toggle, a growing source never
   gets a panel, a settled one draws, the toggle works both ways, a rejected
-  source stays code, a re-mounted block draws again, and
-  `body[data-ds-dark-theme]` redraws with the dark palette.
+  source stays code, a re-mounted block draws again,
+  `body[data-ds-dark-theme]` redraws with the dark palette, the SVG carries no
+  `foreignObject`, copying in diagram mode writes an `image/png` that starts with
+  the PNG signature, and copying in source mode writes the source text.
+
+  The harness is driven over CDP (`Runtime.evaluate` with `awaitPromise`) rather
+  than `--dump-dom --virtual-time-budget`: virtual time fast-forwards timers but
+  not an image decode, which made the clipboard assertion race the rasteriser.
 - Live: the row mounts (`application: applied`). The client half is a page
   script, so the window needs `⌘R` before it runs.
 

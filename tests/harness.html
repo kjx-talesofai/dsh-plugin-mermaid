@@ -71,7 +71,14 @@
     </script>
     <script src="/client.js"></script>
     <script>
-      ;(async () => {
+      window.__runHarness = async () => {
+        const logs = []
+        const debug = console.debug.bind(console)
+        console.debug = (...args) => {
+          logs.push(args.map((value) => (typeof value === 'string' ? value : String(value))).join(' '))
+          debug(...args)
+        }
+
         const results = []
         const check = (name, pass, extra) => results.push({ name, pass: Boolean(pass), extra: extra ?? '' })
         const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -137,6 +144,22 @@
           },
         }
 
+        // A clipboard that records what the plugin asks it to store. Headless
+        // Chrome has one, but it is easier to read a stub than the system
+        // clipboard, and this also proves which *flavour* was chosen.
+        const clipboard = { items: null, text: null }
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: {
+            write: async (items) => {
+              clipboard.items = items
+            },
+            writeText: async (text) => {
+              clipboard.text = text
+            },
+          },
+        })
+
         const module = window.__spec.factory(() => undefined)
         module.apply(ctx)
 
@@ -160,6 +183,31 @@
         )
         check('the panel bar names the renderer', panelOf(A).querySelector('.dsh-mermaid-name').textContent === 'Mermaid')
         check('a copy button is present', panelOf(A).querySelector('.dsh-mermaid-copy') !== null)
+        check('the diagram is plain SVG, not foreignObject HTML', !panelOf(A).innerHTML.includes('foreignObject'))
+
+        // The clipboard holds the picture while the diagram is shown...
+        panelOf(A).querySelector('.dsh-mermaid-copy').click()
+        await wait(600)
+        const copied = clipboard.items?.[0]
+        check('copy in diagram mode writes an image', copied !== undefined && copied.types.includes('image/png'))
+        if (copied !== undefined) {
+          const blob = await copied.getType('image/png')
+          const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer())
+          check('the copied image is a PNG', head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47)
+          check('the copied image has content', blob.size > 2000, String(blob.size))
+        }
+
+        // ...and the source once the source is shown.
+        clipboard.items = null
+        clipboard.text = null
+        panelOf(A).querySelector('.dsh-mermaid-toggle').click()
+        await wait(80)
+        panelOf(A).querySelector('.dsh-mermaid-copy').click()
+        await wait(200)
+        check('copy in source mode writes text', clipboard.items === null && typeof clipboard.text === 'string')
+        check('the copied text is the diagram source', (clipboard.text ?? '').includes('flowchart LR'))
+        panelOf(A).querySelector('.dsh-mermaid-toggle').click()
+        await wait(80)
 
         // 2 — a growing source never gets a panel, then draws once it settles.
         const D = makeBlock('flowchart LR')
@@ -217,16 +265,20 @@
           total: results.length,
           failed: results.filter((entry) => !entry.pass),
           mermaid: typeof window.mermaid === 'object' && window.mermaid !== null,
+          logs,
         }
         const block = document.createElement('pre')
         block.id = 'result'
         block.textContent = JSON.stringify(summary, null, 2)
         document.body.appendChild(block)
-        document.title = 'RESULT:' + encodeURIComponent(JSON.stringify(summary))
-      })().catch((error) => {
-        const summary = { ok: false, error: String((error && error.stack) || error) }
-        document.title = 'RESULT:' + encodeURIComponent(JSON.stringify(summary))
-      })
+        return summary
+      }
+
+      // Opened by hand, it runs itself; the test drives it over CDP instead and
+      // asks for the very same summary.
+      if (!new URLSearchParams(location.search).has('manual')) {
+        window.__runHarness().catch(() => {})
+      }
     </script>
   </body>
 </html>
