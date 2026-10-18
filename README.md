@@ -26,7 +26,7 @@ Draws ```` ```mermaid ```` code blocks in DSH replies as diagrams — **includin
 
 **认不出来就不画**：Mermaid 解析失败的块原样保留，不插任何东西。
 
-**装法**：`dsh plugin add` 或 Plugin Manager 指向这个仓库；装完 **⌘R** 重载窗口。
+**装法**：Plugin Manager 的 Add plugin 填 `github:kjx-talesofai/dsh-plugin-mermaid#v0.2.1`，或指向本地目录。装完**重启 app**（Host 半边开机才加载资产路由），页面再 **⌘R**。
 
 **它没有做什么**：不改 Markdown 渲染器、不占槽位、不加工具。只在代码块的 `data-code-block-content` 里加一个节点，用一条 `:has()` 规则把源码 `<pre>` 藏起来。
 
@@ -67,7 +67,8 @@ So the plugin decorates the primitive's own markup instead:
 
 ```
 div.md-code-block
-  div[data-code-block-banner]      ← language label + copy (replaced by the panel's bar)
+  div.bannerWrap                   ← hidden while a diagram is shown
+    div[data-code-block-banner]    ← language label + copy
   div[data-code-block-content]
     pre                            ← the source (left in place, hidden by CSS)
     div.dsh-mermaid                ← the one node the plugin adds
@@ -88,8 +89,9 @@ is re-rendered on each token. That gives one precise rule:
 A block is drawn after its source has been unchanged for 220 ms. While tokens
 flow the timer keeps resetting; when the fence closes and the next prose starts,
 the block freezes, and the diagram appears mid-reply — no waiting for the turn to
-end. If a model pauses inside an open fence, nothing is drawn, and a source
-Mermaid rejects leaves the code block exactly as it was.
+end. A pause *inside* an open fence that lasts longer than 220 ms will draw
+whatever has arrived; if the source then keeps growing, the panel is dropped and
+redrawn, and a source Mermaid rejects leaves the code block exactly as it was.
 
 Rendered diagrams are cached by source + theme, so a re-render (React rebuilding
 the message, a theme switch) costs no Mermaid work.
@@ -98,7 +100,11 @@ the message, a theme switch) costs no Mermaid work.
 
 The browser half asks the Host for `/api/mermaid.asset.js`; the Host serves the
 `mermaid.min.js` from this package's own dependency tree over the same
-authenticated, same-origin channel as the rest of the Web UI. It is a 3.4 MB
+authenticated, same-origin channel as the rest of the Web UI. The build is found
+by Node's own resolution (`createRequire`), not by a fixed
+`./node_modules/…` path: pnpm — which the Plugin Manager uses — keeps a
+package's dependencies *beside* it, so a fixed path would 404 on every install
+from Git while working perfectly in a linked checkout. It is a 3.4 MB
 script, so it is fetched the first time a diagram is seen, not on every page
 load, and revalidated with an ETag.
 
@@ -119,7 +125,7 @@ Use DSH's own **Add plugin** dialog. No npm account, no publishing.
 
 | Field | Value |
 |---|---|
-| GitHub | `github:kjx-talesofai/dsh-plugin-mermaid#v0.2.0` |
+| GitHub | `github:kjx-talesofai/dsh-plugin-mermaid#v0.2.1` |
 | Local directory | an absolute path, e.g. `/path/to/dsh-plugin-mermaid` |
 
 Restart the desktop app afterwards: the Host half owns the asset route and is
@@ -133,8 +139,8 @@ from the repository's `package.json`.
 
 ```bash
 npm ci
-npm test           # classifier, loader contract, patch/manifest consistency
-npm run test:dom   # headless Chrome over CDP: `:has()`, real Mermaid output, the streaming sequence, both clipboard flavours
+npm test           # 18: classifier, loader contract, patch/manifest consistency, the Host route, module resolution
+npm run test:dom   # 33 in headless Chrome over CDP: `:has()`, real Mermaid output, the streaming sequence, both clipboard flavours
 ```
 
 `test:dom` skips when no Chrome or Chromium is installed.

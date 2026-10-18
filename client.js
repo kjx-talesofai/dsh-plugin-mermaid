@@ -62,6 +62,10 @@ window.__ModuleLoader__.load({
     const RUNTIME_TIMEOUT_MS = 15000
     /** Chrome refuses to encode a canvas larger than this on a side. */
     const CANVAS_LIMIT = 8192
+    /** How long a block that could not load the runtime waits before retrying. */
+    const RETRY_MS = 8000
+    /** The container the code-block primitive emits around its `<pre>`. */
+    const CONTENT = '[data-code-block-content]'
     /** The diagram type is in the first meaningful line; do not split a 100 kB block. */
     const CLASSIFY_LIMIT = 4096
     /** Rendered screenshots, keyed by source + theme. */
@@ -74,6 +78,7 @@ window.__ModuleLoader__.load({
       'mermaid.copyImage': '复制图片',
       'mermaid.copySource': '复制源码',
       'mermaid.copied': '已复制',
+      'mermaid.copyFailed': '复制失败',
       'mermaid.diagram.label': 'Mermaid 图表',
     }
     const en = {
@@ -83,6 +88,7 @@ window.__ModuleLoader__.load({
       'mermaid.copyImage': 'Copy image',
       'mermaid.copySource': 'Copy source',
       'mermaid.copied': 'Copied',
+      'mermaid.copyFailed': 'Copy failed',
       'mermaid.diagram.label': 'Mermaid diagram',
     }
 
@@ -110,6 +116,9 @@ window.__ModuleLoader__.load({
         const rest = flow[1].trim()
         return rest === '' || /^(?:TD|TB|BT|LR|RL)(?![A-Za-z0-9_-])/.test(rest)
       }
+      // One-word diagram types are also ordinary identifiers: `timeline = new
+      // Timeline()`, `pie = ...`. A diagram never assigns to itself.
+      if (/^(?:timeline|pie|journey|gantt|mindmap|gitGraph|kanban|zenuml)\b\s*[=(:]/.test(line)) return false
       return OTHER_START.test(line)
     }
 
@@ -284,6 +293,23 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * A short fingerprint of a source, so a panel can say what it was drawn from.
+     * FNV-1a: no dependency, stable across runs, and collision is not a security
+     * property here — it exists to catch a panel that outlived its source.
+     *
+     * @param text the diagram source.
+     * @returns eight hex characters.
+     */
+    function fingerprint(text) {
+      let hash = 0x811c9dc5
+      for (let index = 0; index < text.length; index += 1) {
+        hash ^= text.charCodeAt(index)
+        hash = Math.imul(hash, 0x01000193) >>> 0
+      }
+      return hash.toString(16).padStart(8, '0')
+    }
+
+    /**
      * Re-prefix the ids inside a cached diagram so a second mount of the same
      * source does not duplicate them.
      *
@@ -345,10 +371,9 @@ window.__ModuleLoader__.load({
       const box = svg.getBoundingClientRect()
       const width = Math.max(1, Math.round(viewBox?.width || box.width || 640))
       const height = Math.max(1, Math.round(viewBox?.height || box.height || 360))
-      // 2x is the floor (a 1x PNG looks soft when pasted into a document); 3x is
-      // the ceiling. The dimension cap is separate: a canvas beyond the browser's
-      // limit encodes to nothing, and falling back to text there would be a
-      // surprise, so the scale gives way instead.
+      // Usually 2-3x (a 1x PNG looks soft when pasted into a document). The
+      // dimension cap wins when it has to: a canvas beyond the browser's limit
+      // encodes to nothing, and falling back to text there would be a surprise.
       const scale = Math.min(3, Math.max(2, 1600 / Math.max(width, height)), CANVAS_LIMIT / Math.max(width, height))
 
       const clone = svg.cloneNode(true)
@@ -479,7 +504,8 @@ window.__ModuleLoader__.load({
 }
 /* Its banner would read "Code block" above a diagram, and the panel has its
    own bar. The wrapper is selected the way the host selects it. */
-.md-code-block:has([data-code-block-content] > .dsh-mermaid[data-state="ready"]) > :has(> [data-code-block-banner]) {
+.md-code-block:has([data-code-block-content] > .dsh-mermaid[data-state="ready"]) > :has(> [data-code-block-banner]),
+.md-code-block:has([data-code-block-content] > .dsh-mermaid[data-state="ready"]) > [data-code-block-banner] {
   display: none;
 }
 .dsh-mermaid[data-source="1"] .dsh-mermaid-stage { display: none; }
@@ -536,11 +562,13 @@ window.__ModuleLoader__.load({
           let scriptEl = null
           let configuredKey = ''
           let chain = Promise.resolve()
+          /** Timers owned by this install, cleared on dispose. */
+          const timers = new Set()
 
           const stateOf = (pre) => {
             let state = states.get(pre)
             if (state === undefined) {
-              state = { text: undefined, readyText: null, failedText: null, panel: null, timer: 0 }
+              state = { text: undefined, readyText: null, failedText: null, retryAt: 0, panel: null, timer: 0 }
               states.set(pre, state)
             }
             return state
@@ -561,7 +589,13 @@ window.__ModuleLoader__.load({
             // not have to wait for the window to be looked at again.
             scanQueued = setTimeout(() => {
               scanQueued = 0
-              scan()
+              if (disposed) return
+              prune()
+              const containers = wantsFull ? null : [...dirty]
+              dirty.clear()
+              wantsFull = false
+              if (containers === null || containers.length === 0) scanAll()
+              else scanContainers(containers)
             }, SCAN_MS)
           }
 
@@ -688,21 +722,37 @@ window.__ModuleLoader__.load({
              */
             copy.addEventListener('click', () => {
               const showingSource = panel.getAttribute('data-source') === '1'
-              const settle = () => {
-                copy.innerHTML = COPIED_ICON
-                copy.setAttribute('data-copied', '1')
-                copy.title = t('mermaid.copied')
-                setTimeout(() => {
+              const flash = (state) => {
+                if (state === 'failed') {
+                  copy.innerHTML = COPY_ICON
+                  copy.setAttribute('data-copied', 'failed')
+                  copy.title = t('mermaid.copyFailed')
+                } else {
+                  copy.innerHTML = COPIED_ICON
+                  copy.setAttribute('data-copied', '1')
+                  copy.title = t('mermaid.copied')
+                }
+                const timer = setTimeout(() => {
+                  timers.delete(timer)
+                  if (disposed) return
                   copy.innerHTML = COPY_ICON
                   copy.removeAttribute('data-copied')
                   copy.title = showingSource ? t('mermaid.copySource') : t('mermaid.copyImage')
+                  copy.setAttribute('aria-label', copy.title)
                 }, 1200)
+                timers.add(timer)
               }
               const attempt = showingSource ? copyText(sourceOf(pre)) : copyImage(panel)
-              attempt.then(settle, (error) => {
-                console.debug('[mermaid] image copy failed:', error?.message ?? error)
-                copyText(sourceOf(pre)).then(settle, () => {})
-              })
+              attempt.then(
+                () => flash('done'),
+                (error) => {
+                  console.debug('[mermaid] image copy failed:', error?.message ?? error)
+                  copyText(sourceOf(pre)).then(
+                    () => flash('done'),
+                    () => flash('failed'),
+                  )
+                },
+              )
             })
 
             const toggle = document.createElement('button')
@@ -741,10 +791,11 @@ window.__ModuleLoader__.load({
             return panel
           }
 
-          function mount(pre, state, svg) {
+          function mount(pre, state, svg, text) {
             const panel = ensurePanel(pre, state)
             panel.querySelector('.dsh-mermaid-stage').innerHTML = svg
             panel.setAttribute('data-state', 'ready')
+            panel.setAttribute('data-rendered', fingerprint(text))
             panel.setAttribute('aria-label', t('mermaid.diagram.label'))
           }
 
@@ -755,8 +806,17 @@ window.__ModuleLoader__.load({
             return chain
           }
 
-          function fail(state, text, error) {
-            state.failedText = text
+          function fail(state, text, error, retryable = false) {
+            // A parse rejection is final for this source; a runtime that would not
+            // load is not, or one 503 disables every diagram until the theme next
+            // changes.
+            if (retryable) {
+              state.failedText = null
+              state.retryAt = Date.now() + RETRY_MS
+            } else {
+              state.failedText = text
+              state.retryAt = 0
+            }
             dropPanel(state)
             // Leaving the block as the renderer made it is the honest outcome —
             // the source is still on screen. The reason goes to the console.
@@ -788,7 +848,7 @@ window.__ModuleLoader__.load({
               // Mounting it a second time unchanged would duplicate those ids, and
               // `url(#…)` resolves to whichever copy the browser sees first — so
               // removing that first panel would strip the second one's markers.
-              mount(pre, state, rewriteIds(cached.svg, cached.id, `dsh-mermaid-${++renderSeq}`))
+              mount(pre, state, rewriteIds(cached.svg, cached.id, `dsh-mermaid-${++renderSeq}`), text)
               state.readyText = text
               state.failedText = null
               return
@@ -814,7 +874,7 @@ window.__ModuleLoader__.load({
               const oldest = cache.keys().next()
               if (oldest.done !== true) cache.delete(oldest.value)
             }
-            mount(pre, state, svg)
+            mount(pre, state, svg, text)
             state.readyText = text
             state.failedText = null
           }
@@ -828,48 +888,126 @@ window.__ModuleLoader__.load({
                 tracked.delete(pre)
                 return
               }
-              if (sourceOf(pre) !== state.text) return // a mutation rescheduled us
-              if (state.readyText === state.text || state.failedText === state.text) return
-              enqueue(() => draw(pre, state.text))
+              // Capture, do not read later: the queue can be busy for a whole
+              // render, and by the time this task runs `state.text` may already be
+              // a newer, never-stabilised source — which would be drawn mid-stream.
+              const text = state.text
+              if (sourceOf(pre) !== text) return // a mutation rescheduled us
+              if (state.readyText === text || state.failedText === text) return
+              enqueue(() => draw(pre, text))
             }, delay)
           }
 
           // -------------------------------------------------------------- scans
 
-          function scan() {
-            if (disposed) return
-            const found = document.querySelectorAll('[data-code-block-content] > pre')
-            for (const pre of found) {
-              const text = sourceOf(pre)
-              if (text === '' || !looksLikeMermaid(text.slice(0, CLASSIFY_LIMIT))) continue
-              const state = stateOf(pre)
-              tracked.add(pre)
+          function prune() {
+            for (const pre of tracked) {
+              if (pre.isConnected) continue
+              const state = states.get(pre)
+              if (state !== undefined) {
+                if (state.timer !== 0) clearTimeout(state.timer)
+                state.timer = 0
+                state.panel = null
+              }
+              tracked.delete(pre)
+            }
+            for (const panel of panels) {
+              if (!panel.isConnected) panels.delete(panel)
+            }
+          }
 
-              if (state.text !== text) {
-                state.text = text
-                state.readyText = null
-                state.failedText = null
-                dropPanel(state)
-                schedule(pre, STABLE_MS)
-                continue
+          /**
+           * One code block: classify, decide whether it needs drawing, schedule.
+           *
+           * @param pre a `[data-code-block-content] > pre`.
+           */
+          function considerPre(pre) {
+            const text = sourceOf(pre)
+            if (text === '' || !looksLikeMermaid(text.slice(0, CLASSIFY_LIMIT))) {
+              // React can reuse a `pre` for different content (a regenerate, a
+              // re-render). A panel left over from the previous source would then
+              // hide the new code and show the old diagram.
+              if (states.has(pre)) {
+                const stale = stateOf(pre)
+                if (stale.timer !== 0) clearTimeout(stale.timer)
+                stale.timer = 0
+                stale.text = undefined
+                stale.readyText = null
+                stale.failedText = null
+                stale.retryAt = 0
+                dropPanel(stale)
+                tracked.delete(pre)
               }
-              if (state.readyText === text) {
-                // The panel is ours, not React's: something else can remove it
-                // (a subtree rebuild, another plugin). The source still says it
-                // should be there, so treat the loss as "not drawn yet".
-                const panel = state.panel
-                if (panel !== null && panel.isConnected && panel.parentElement === pre.parentElement) continue
-                state.readyText = null
-              }
-              if (state.failedText === text) continue
-              if (state.timer !== 0) continue
+              return
+            }
+            const state = stateOf(pre)
+            tracked.add(pre)
+
+            if (state.text !== text) {
+              state.text = text
+              state.readyText = null
+              state.failedText = null
+              dropPanel(state)
               schedule(pre, STABLE_MS)
+              return
+            }
+            if (state.readyText === text) {
+              // The panel is ours, not React's: something else can remove it (a
+              // subtree rebuild, another plugin). The source still says it should
+              // be there, so treat the loss as "not drawn yet".
+              const panel = state.panel
+              if (panel !== null && panel.isConnected && panel.parentElement === pre.parentElement) return
+              state.readyText = null
+            }
+            if (state.failedText === text) return
+            if (state.retryAt !== 0) {
+              if (Date.now() < state.retryAt) return
+              state.retryAt = 0
+            }
+            if (state.timer !== 0) return
+            schedule(pre, STABLE_MS)
+          }
+
+          /** Sweep every code block: the first scan, and any structural change. */
+          function scanAll() {
+            for (const pre of document.querySelectorAll('[data-code-block-content] > pre')) considerPre(pre)
+          }
+
+          /**
+           * Sweep only the blocks a mutation touched. A streaming reply mutates
+           * one text node at a time, and a document-wide sweep 60 times a second
+           * would read `textContent` of every code block in the conversation.
+           *
+           * @param containers content cells to re-check.
+           */
+          function scanContainers(containers) {
+            for (const container of containers) {
+              if (!container.isConnected) continue
+              for (const pre of container.querySelectorAll(':scope > pre')) considerPre(pre)
             }
           }
 
           // --------------------------------------------------------- observation
 
-          const domObserver = new MutationObserver(() => queueScan())
+          /** Content cells touched since the last flush. */
+          const dirty = new Set()
+          /** Set when a change was structural, so the sweep has to be global. */
+          let wantsFull = false
+
+          const domObserver = new MutationObserver((records) => {
+            for (const record of records) {
+              if (record.type === 'characterData') {
+                const host = record.target.parentElement?.closest?.(CONTENT)
+                if (host !== null && host !== undefined) dirty.add(host)
+                else wantsFull = true
+                continue
+              }
+              const host = record.target.closest?.(CONTENT)
+              if (host !== null && host !== undefined) dirty.add(host)
+              else wantsFull = true
+            }
+            queueScan()
+          })
           domObserver.observe(document.body, { childList: true, subtree: true, characterData: true })
 
           // A theme switch rewrites custom properties, not the Markdown: redraw
@@ -918,6 +1056,7 @@ window.__ModuleLoader__.load({
           style.textContent = CSS
           document.head.appendChild(style)
 
+          wantsFull = true
           queueScan()
 
           const dispose = () => {
@@ -932,6 +1071,8 @@ window.__ModuleLoader__.load({
               const state = states.get(pre)
               if (state !== undefined && state.timer !== 0) clearTimeout(state.timer)
             }
+            for (const timer of timers) clearTimeout(timer)
+            timers.clear()
             tracked.clear()
             for (const panel of panels) panel.remove()
             panels.clear()
@@ -942,11 +1083,12 @@ window.__ModuleLoader__.load({
             runtime = null
             runtimePromise = null
             if (globalThis.__dshMermaidInstalled === dispose) delete globalThis.__dshMermaidInstalled
+            if (globalThis.__dshMermaidInternals !== undefined) delete globalThis.__dshMermaidInternals
           }
 
           globalThis.__dshMermaidInstalled = dispose
           // Test seam: the DOM harness drives these without re-implementing them.
-          globalThis.__dshMermaidInternals = { looksLikeMermaid, meaningfulText, sourceOf, STABLE_MS }
+          globalThis.__dshMermaidInternals = { looksLikeMermaid, meaningfulText, sourceOf, fingerprint, STABLE_MS }
           return dispose
         }
 

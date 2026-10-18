@@ -8,6 +8,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # The browser step launches Chrome; a wedged browser must fail the job, not
+    # sit in the queue for six hours.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

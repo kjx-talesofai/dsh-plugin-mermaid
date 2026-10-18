@@ -8,7 +8,7 @@
  *
  *   GET /api/mermaid.asset.js
  *
- * Why a route and not a CDN: the page loads a 2.9 MB script, and the only
+ * Why a route and not a CDN: the page loads a 3.4 MB script, and the only
  * acceptable answer to "where does it come from" is "the copy the profile
  * installed". A CDN would also mean the diagram renderer changes without the
  * plugin changing, which is the same failure as an unpinned dependency with a
@@ -24,7 +24,10 @@
  * @module dsh-plugin-mermaid
  */
 
+import { existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Hard dependencies: the route and its admit fence. */
@@ -34,11 +37,35 @@ export const inject = ['webServer', 'connection']
 const ASSET_PATH = '/api/mermaid.asset.js'
 
 /**
- * The Mermaid UMD build from this package's own dependency tree. `files` in
- * package.json ships no `node_modules`; an installation resolves the dependency
- * from `dependencies`, and a linked checkout keeps it beside the manifest.
+ * Find the Mermaid build this package depends on.
+ *
+ * `./node_modules/mermaid/…` is a *path*, not a resolution: it is only correct
+ * where the dependency happens to be nested inside this package (npm's flat
+ * layout, and a linked checkout). pnpm — which is how the Plugin Manager
+ * installs — keeps dependencies as siblings in its virtual store, so the nested
+ * path does not exist and the route would 503 for every Git install while every
+ * test in the linked checkout stayed green. Resolve it the way Node does.
+ *
+ * @param from base URL of a module in this package (the `file:` form).
+ * @returns absolute path to `mermaid.min.js`.
+ * @throws when no candidate exists.
  */
-const ASSET_FILE = fileURLToPath(new URL('./node_modules/mermaid/dist/mermaid.min.js', import.meta.url))
+export function resolveAssetFile(from = import.meta.url) {
+  const requireFrom = createRequire(from)
+  const candidates = []
+  try {
+    candidates.push(join(dirname(requireFrom.resolve('mermaid/package.json')), 'dist', 'mermaid.min.js'))
+  } catch {}
+  try {
+    candidates.push(join(dirname(requireFrom.resolve('mermaid')), 'dist', 'mermaid.min.js'))
+  } catch {}
+  candidates.push(fileURLToPath(new URL('./node_modules/mermaid/dist/mermaid.min.js', from)))
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  throw new Error(`mermaid build not found; looked in ${candidates.join(', ')}`)
+}
 
 /**
  * @param ctx - host context carrying `webServer` and `connection`.
@@ -50,12 +77,15 @@ export function apply(ctx) {
    * that without a restart.
    */
   let cached = null
+  /** Resolved once, on first request: a missing dependency must not break mount. */
+  let assetFile = null
 
   async function load() {
-    const info = await stat(ASSET_FILE)
+    if (assetFile === null) assetFile = resolveAssetFile()
+    const info = await stat(assetFile)
     const key = `${info.mtimeMs}:${info.size}`
     if (cached !== null && cached.key === key) return cached
-    const body = await readFile(ASSET_FILE)
+    const body = await readFile(assetFile)
     cached = { key, body, etag: `"mermaid-${info.size}-${Math.round(info.mtimeMs)}"` }
     return cached
   }
@@ -75,6 +105,25 @@ export function apply(ctx) {
       return typeof admission.rejection === 'number' ? admission.rejection : 403
     }
     return 503
+  }
+
+  /**
+   * Whether a request's `If-None-Match` accepts the current tag. Header values
+   * may carry a weak prefix, a list, or `*`; an exact string compare would miss
+   * all three and re-send three megabytes.
+   *
+   * @param header the request header, if any.
+   * @param etag the tag this asset has.
+   * @returns whether the client's copy is current.
+   */
+  function matchesEtag(header, etag) {
+    if (typeof header !== 'string') return false
+    const value = header.trim()
+    if (value === '*') return true
+    return value.split(',').some((entry) => {
+      const trimmed = entry.trim()
+      return trimmed === etag || trimmed === `W/${etag}`
+    })
   }
 
   function plain(res, status, text) {
@@ -106,7 +155,7 @@ export function apply(ctx) {
             // The dependency is missing or unreadable: say so instead of letting
             // the page fail with an opaque 404 and a silently empty code block.
             const message = `mermaid asset unavailable: ${error?.message ?? error}`
-            ctx.logger?.warn?.(`${message} (${ASSET_FILE})`)
+            ctx.logger?.warn?.(message)
             return plain(res, 503, message)
           }
 
@@ -114,7 +163,7 @@ export function apply(ctx) {
           // package versions, so `immutable` would pin an old renderer for a
           // year. A 304 on every load is a few bytes.
           const headers = { 'cache-control': 'no-cache', etag: asset.etag }
-          if (req.headers['if-none-match'] === asset.etag) {
+          if (matchesEtag(req.headers['if-none-match'], asset.etag)) {
             res.writeHead(304, headers)
             return res.end()
           }
@@ -134,6 +183,7 @@ export function apply(ctx) {
   ctx.effect(
     () => () => {
       cached = null
+      assetFile = null
     },
     'mermaid: release the cached asset',
   )

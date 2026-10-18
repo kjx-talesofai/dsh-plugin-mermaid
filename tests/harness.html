@@ -235,7 +235,9 @@
         for (let i = 12; i < full.length; i += 4) {
           setSource(D, full.slice(0, i))
           await wait(40)
-          if (panelOf(D) !== null) flashed = true
+          // Only a *ready* panel is a diagram on screen; a pending one is the
+          // hidden probe host of a render that started, which says nothing.
+          if (ready(D)) flashed = true
         }
         check('no panel while the source is still growing', flashed === false)
         setSource(D, full)
@@ -300,6 +302,25 @@
           await waitFor(() => /#abcdef|rgb\(171,\s*205,\s*239\)/i.test(panelOf(A2)?.innerHTML ?? '')),
           (panelOf(A2)?.innerHTML ?? '').slice(0, 120),
         )
+
+        // 9 — every panel states the source it was drawn from; a queued render
+        //     that used a newer, never-stabilised source would fail here.
+        const internals = window.__dshMermaidInternals
+        const stale = [...document.querySelectorAll('.dsh-mermaid[data-state="ready"]')].filter((panel) => {
+          const pre = panel.previousElementSibling
+          return pre === null || panel.getAttribute('data-rendered') !== internals.fingerprint(internals.sourceOf(pre))
+        })
+        check('every drawn panel matches the source beside it', stale.length === 0, String(stale.length))
+
+        // 10 — a block that stops being a diagram must give its code back rather
+        //      than keep showing the old picture.
+        const F = makeBlock('flowchart LR\n  A --> B')
+        thread.append(F)
+        await waitFor(() => ready(F))
+        setSource(F, 'not a diagram any more\nconst value = 1')
+        await waitFor(() => panelOf(F) === null)
+        check('a block that stops being a diagram loses its panel', panelOf(F) === null)
+        check('and its source is visible again', getComputedStyle(preOf(F)).display !== 'none')
 
         const summary = {
           ok: results.every((entry) => entry.pass),

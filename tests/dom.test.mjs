@@ -25,7 +25,14 @@ const CANDIDATES = [
 
 const chrome = CANDIDATES.find((candidate) => existsSync(candidate))
 if (chrome === undefined) {
-  console.log('skip: no Chrome/Chromium found; the DOM harness needs a browser')
+  // Locally this is a developer without Chrome. In CI it means the job would pass
+  // without running a single browser check, which is worse than failing.
+  const message = 'no Chrome/Chromium found; the DOM harness needs a browser'
+  if (process.env.CI) {
+    console.error(`::error::${message}`)
+    process.exit(1)
+  }
+  console.log(`skip: ${message}`)
   process.exit(0)
 }
 
@@ -91,11 +98,33 @@ async function connect(browserUrl) {
     else entry.resolve(message.result)
   })
 
-  const send = (method, params = {}) => {
+  const send = (method, params = {}, timeoutMs = 120000) => {
     const id = nextId++
     socket.send(JSON.stringify({ id, method, params }))
-    return new Promise((resolve, reject) => pending.set(id, { resolve, reject }))
+    return new Promise((resolve, reject) => {
+      // Without a watchdog an unanswered evaluate hangs until the CI job's limit.
+      const timer = setTimeout(() => {
+        pending.delete(id)
+        reject(new Error(`CDP ${method} timed out after ${timeoutMs} ms`))
+      }, timeoutMs)
+      pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        reject: (error) => {
+          clearTimeout(timer)
+          reject(error)
+        },
+      })
+    })
   }
+
+  // A browser that dies mid-run must reject what is waiting, not hang.
+  socket.addEventListener('close', () => {
+    for (const [, entry] of pending) entry.reject(new Error('the DevTools socket closed'))
+    pending.clear()
+  })
 
   return { send, close: () => socket.close() }
 }

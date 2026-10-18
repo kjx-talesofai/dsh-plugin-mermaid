@@ -73,7 +73,7 @@ The same rule covers the two awkward cases for free:
 | Reply streaming, model inside the fence | every token | no timer fires, nothing drawn |
 | Fence closed, prose continues | block froze | drawn immediately, mid-reply |
 | Model pauses inside an open fence | no, for < 220 ms | nothing drawn |
-| Model pauses for longer | **yes** | try to draw; if mermaid rejects, revert silently |
+| Model pauses for longer | **yes** | draw; if the source then grows, the panel is dropped and redrawn |
 | Turn ends | no | drawn |
 | Theme switched | no | redrawn with the new tokens |
 
@@ -154,7 +154,7 @@ The code block's own banner labels a Mermaid fence "Code block", because the
 language is not one the highlighter knows, and it offers a copy button but no way
 back. While a diagram is shown the plugin hides the banner wrapper — the same
 `display: none` trick, no node moved — and the panel carries its own bar:
-"Nermaid", a copy button, and a **源码 / 图表** toggle. The toggle is always
+"Mermaid", a copy button, and a **源码 / 图表** toggle. The toggle is always
 visible: hiding a control until hover is how the first version shipped a diagram
 with no obvious way back to the text.
 
@@ -189,11 +189,13 @@ next-best thing.
 
 ## 8. Evidence
 
-- `npm test` — 11 checks: classifier cases, loader id, locale injection, patch
+- `npm test` — 18 checks: classifier cases, loader id, locale injection, patch
   shape, manifest/files/exports, route-path agreement, runtime file present,
   nothing appended to `document.body`, install/dispose leaves no style, observer,
-  or global behind.
-- `npm run test:dom` — 30 checks in headless Chrome against a stand-in for the
+  or global behind; plus the Host half driven for real (200/304/405/401/403/503,
+  HEAD, weak and list ETags) and the module resolution that finds the Mermaid
+  build in a pnpm virtual store.
+- `npm run test:dom` — 33 checks in headless Chrome against a stand-in for the
   primitive's markup, with the palette installed on `body` the way DSH installs
   it: a flowchart and a sequence diagram draw, the node fill comes from the
   theme token (and is never `fill="#000000"`), plain code is untouched, the
@@ -226,6 +228,13 @@ that were real, and what changed:
 | a theme switch did not retry a failed block | a block that failed while the runtime was still loading stayed a code block for the session | the theme redraw clears `failedText` |
 | the rasterised canvas had no dimension cap | a very large diagram produced a canvas the browser refuses to encode | the scale yields to `CANVAS_LIMIT` before the encode fails |
 | classification split the whole block into lines on every scan | a 100 kB code block cost a full string split 60×/s | only the first 4 kB is classified |
+| `./node_modules/mermaid/…` was a *path*, not a resolution | every Git install (pnpm keeps dependencies beside the package) 503'd, so no diagram ever drew, while the linked checkout's tests stayed green | `resolveAssetFile()` resolves through `createRequire`, with the nested path as a fallback; a synthetic pnpm layout is now a test |
+| the queued draw read `state.text` lazily | a render that had to wait its turn drew a *newer*, never-stabilised source — a partial diagram mid-stream | the timer captures the text it stabilised |
+| a block whose text stopped being a diagram kept its panel | the `:has()` rule hid the new code and showed the old picture | the scan drops the panel when the source stops qualifying |
+| a runtime-load failure was recorded as final | one 503 on the first diagram left that block a code block for the session | that failure is retryable, with an 8 s backoff |
+| every 16 ms scanned the whole document and read every block's `textContent` | on a long conversation, a streaming reply re-serialised every code block 60×/s | scans are scoped to the content cells the mutation touched |
+| the ETag compare was exact-string | `W/"…"` and lists never revalidated | weak prefix, lists, and `*` are matched |
+| the copied fingerprint could go stale silently | nothing could tell a panel from a panel that outlived its source | the panel carries the fingerprint of the text it drew, and the harness asserts every panel matches |
 
 Test-suite changes from the same round: the browser harness polls for a deadline
 (`waitFor`) instead of sleeping a fixed 900 ms, so a slow machine no longer turns

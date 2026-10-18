@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-mermaid",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "Draw ```mermaid code blocks in Chat as diagrams, including while the reply is still streaming.",
   "license": "MIT",
@@ -67,7 +67,7 @@
     "streaming"
   ],
   "scripts": {
-    "test": "node --test tests/unit.test.mjs tests/patch.test.mjs",
+    "test": "node --test tests/unit.test.mjs tests/patch.test.mjs tests/host.test.mjs",
     "test:dom": "node tests/dom.test.mjs"
   },
   "peerDependenciesMeta": {
