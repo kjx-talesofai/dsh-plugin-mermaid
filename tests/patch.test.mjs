@@ -70,7 +70,10 @@ test('the Host half depends on nothing but node builtins', () => {
   for (const match of host.matchAll(/^import .* from '([^']+)'/gm)) {
     assert.ok(match[1].startsWith('node:'), `unexpected import ${match[1]}`)
   }
-  assert.ok(host.includes("export const inject = ['webServer', 'connection']"), 'the route needs its fence')
+  assert.ok(
+    host.includes("export const inject = ['webServer', 'connection', 'connection.authentication']"),
+    'the route needs its fence and the authentication service DSH 0.3 makes admit() read',
+  )
 })
 
 test('the browser half never appends to document.body', () => {

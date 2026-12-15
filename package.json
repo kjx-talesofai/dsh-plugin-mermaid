@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-mermaid",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "type": "module",
   "description": "Draw ```mermaid code blocks in Chat as diagrams, including while the reply is still streaming.",
   "license": "MIT",
@@ -35,11 +35,11 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=22",
-    "dsh": ">=0.2.0-rc.1 <0.3.0-0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "^0.3.0-rc.2"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.3.0-0"
+    "@deepseek-ai/dsh": "^0.3.0-rc.2"
   },
   "dependencies": {
     "mermaid": "^11.17.2"

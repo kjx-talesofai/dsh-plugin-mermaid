@@ -31,7 +31,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Hard dependencies: the route and its admit fence. */
-export const inject = ['webServer', 'connection']
+export const inject = ['webServer', 'connection', 'connection.authentication']
 
 /** Asset route. Mirrors `ASSET_URL` in client.js. */
 const ASSET_PATH = '/api/mermaid.asset.js'
@@ -140,6 +140,7 @@ export function apply(ctx) {
       ctx.webServer.register({
         kind: 'exact',
         path: ASSET_PATH,
+        auth: 'anonymous',
         handler: async (req, res) => {
           const rejection = admitted(req)
           if (rejection !== null) return plain(res, rejection, rejection === 401 ? 'unauthorized' : 'forbidden')

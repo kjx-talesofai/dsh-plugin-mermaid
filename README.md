@@ -10,7 +10,7 @@ Draws ```` ```mermaid ```` code blocks in DSH replies as diagrams — **includin
   <a href="https://github.com/kjx-talesofai/dsh-plugin-mermaid/releases"><img src="https://img.shields.io/github/v/release/kjx-talesofai/dsh-plugin-mermaid?label=release&style=flat-square&color=blue" alt="release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/kjx-talesofai/dsh-plugin-mermaid?label=license&style=flat-square&color=green" alt="license"></a>
   <a href="https://github.com/kjx-talesofai/dsh-plugin-mermaid/actions/workflows/ci.yml"><img src="https://github.com/kjx-talesofai/dsh-plugin-mermaid/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI"></a>
-  <img src="https://img.shields.io/badge/DSH-%E2%89%A5%200.2.0--rc.1-blueviolet?style=flat-square" alt="DSH >= 0.2.0-rc.1">
+  <img src="https://img.shields.io/badge/DSH-%E2%89%A5%200.3.0--rc.2-blueviolet?style=flat-square" alt="DSH >= 0.3.0-rc.2">
 </p>
 
 > dsh-plugin-mermaid — 把回复里的 ```mermaid 代码块画成图表，边流式输出边画
@@ -26,7 +26,7 @@ Draws ```` ```mermaid ```` code blocks in DSH replies as diagrams — **includin
 
 **认不出来就不画**：Mermaid 解析失败的块原样保留，不插任何东西。
 
-**装法**：Plugin Manager 的 Add plugin 填 `github:kjx-talesofai/dsh-plugin-mermaid#v0.2.1`，或指向本地目录。装完**重启 app**（Host 半边开机才加载资产路由），页面再 **⌘R**。
+**装法**：Plugin Manager 的 Add plugin 填 `github:kjx-talesofai/dsh-plugin-mermaid#v0.3.0`，或指向本地目录。装完**重启 app**（Host 半边开机才加载资产路由），页面再 **⌘R**。
 
 **它没有做什么**：不改 Markdown 渲染器、不占槽位、不加工具。只在代码块的 `data-code-block-content` 里加一个节点，用一条 `:has()` 规则把源码 `<pre>` 藏起来。
 
@@ -125,11 +125,17 @@ Use DSH's own **Add plugin** dialog. No npm account, no publishing.
 
 | Field | Value |
 |---|---|
-| GitHub | `github:kjx-talesofai/dsh-plugin-mermaid#v0.2.1` |
+| GitHub | `github:kjx-talesofai/dsh-plugin-mermaid#v0.3.0` |
 | Local directory | an absolute path, e.g. `/path/to/dsh-plugin-mermaid` |
 
 Restart the desktop app afterwards: the Host half owns the asset route and is
 only loaded at startup. The browser half reloads with the page (`⌘R`).
+
+**DSH version:** 0.3.0 requires `^0.3.0-rc.2` through `engines.dsh`; DSH 0.2.x
+refuses it with `incompatible-version` (use v0.2.2 there). Re-verified on
+**DSH 0.3.0-rc.2**: the asset route answers behind the new route admission and
+the client half mounts; the `md-code-block` / `[data-code-block-content]` DOM
+anchors it decorates are still present in 0.3.0.
 
 This plugin is **not published to npm**, and `npm install` is not the install
 path. Its one runtime dependency (the Mermaid build the Host serves) is installed
