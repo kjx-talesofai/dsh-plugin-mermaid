@@ -31,7 +31,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Hard dependencies: the route and its admit fence. */
-export const inject = ['webServer', 'connection', 'connection.authentication']
+export const inject = ['webServer', 'connection', 'connection:authentication']
 
 /** Asset route. Mirrors `ASSET_URL` in client.js. */
 const ASSET_PATH = '/api/mermaid.asset.js'
